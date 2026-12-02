@@ -1,0 +1,16 @@
+name: centatom
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python>=3.10,<3.13
+  - minimap2>=2.26
+  - numpy>=1.24
+  - scipy>=1.10
+  - matplotlib-base>=3.6
+  - threadpoolctl>=3.1
+  - pot>=0.9
+  - pytest>=7.0
+  - pip
+  - pip:
+      - -e .

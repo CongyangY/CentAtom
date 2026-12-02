@@ -1,0 +1,246 @@
+"""CentAtom command-line entry points."""
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from time import perf_counter
+
+from . import __version__
+
+
+def _threads(value):
+    value = int(value)
+    if value < 1:
+        raise argparse.ArgumentTypeError("threads must be a positive integer (>= 1)")
+    return value
+
+
+def _sources(parser, fasta_flag="--fasta", bed=False):
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument(fasta_flag, dest="fasta", nargs="+", type=Path, help="one or more FASTA/FASTA.gz files")
+    source.add_argument("--manifest", type=Path, help="TSV with sample, chrom, fasta_path and optional record, start0, end0")
+    if bed:
+        parser.add_argument("--regions-bed", type=Path, help="candidate BED in FASTA coordinates; use with --fasta")
+
+
+def _refine_options(parser):
+    parser.add_argument("--window-bp", type=int, help="50 kb by default, 20 kb after native satellite localization")
+    parser.add_argument("--coarse-locator", choices=["auto", "native", "none", "bed"], default="auto",
+                        help="auto locates long inputs first; use native to force or bed for external candidates")
+    parser.add_argument("--coarse-trigger-bp", type=int, default=70_000_000)
+    parser.add_argument("--coarse-bed", type=Path, help="one input-coordinate interval per record or ranked CentAtom BED")
+    parser.add_argument("--coarse-flank-bp", type=int, help="candidate padding on each side (5 Mb; 8 Mb for native TE)")
+    parser.add_argument("--top-candidates", type=int, default=3,
+                        help="maximum nonoverlapping native coarse peaks to export; only rank 1 is refined (default: 3)")
+    parser.add_argument("--smooth-bp", type=int, default=1_000_000)
+    parser.add_argument("--threshold-frac", type=float, default=0.5, help="legacy threshold mode")
+    parser.add_argument("--method", choices=["changepoint", "threshold"], default="changepoint")
+    parser.add_argument("--refine-mode", choices=["auto", "te", "satellite"], default="auto")
+    parser.add_argument("--fine-window-bp", type=int, help="edge-polishing window; 0 disables; defaults to 10 kb, or 5 kb for compact satellite calls")
+    parser.add_argument("--min-core-bp", type=int, help="default minimum 500 kb in TE mode or 80 kb in satellite mode")
+    parser.add_argument("--telomere-guard-bp", type=int, default=100_000,
+                        help="exclude terminal windows from satellite calls on sequences of at least 2 Mb")
+
+
+def _library_options(parser):
+    parser.add_argument("--chunk-bp", type=int, default=5000)
+    parser.add_argument("--min-period", type=int, default=80)
+    parser.add_argument("--max-period", type=int, default=2000)
+    parser.add_argument("--annotate-lib", type=Path, help="optional reference FASTA for post-clustering family labels")
+    parser.add_argument("--annotation-table", type=Path, help="optional two-column accession/family mapping")
+
+
+def _mapping_options(parser):
+    parser.add_argument("--threads", type=_threads, default=1)
+    parser.add_argument("--minimap2", type=str, help="minimap2 executable path")
+
+
+def _atom_options(parser):
+    parser.add_argument("--sensitivity", choices=["standard", "sensitive"], default="standard")
+    parser.add_argument("--min-atom-bp", type=int, default=150)
+
+
+def _compare_options(parser):
+    parser.add_argument("--reference-samples", help="comma-separated sample IDs")
+    parser.add_argument("--gene-dist", type=Path, help="independent gene-distance NPZ")
+    parser.add_argument("--div-bins", type=int, default=20)
+
+
+def _parser():
+    parser = argparse.ArgumentParser(
+        prog="centatom", description="Refine centromere boundaries and compare local repeats without genome-wide annotation."
+    )
+    parser.add_argument("--version", action="version", version=f"CentAtom {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+    refine = sub.add_parser("refine", help="refine a repeat-rich core from FASTA or candidate regions")
+    _sources(refine, bed=True)
+    _refine_options(refine)
+    refine.add_argument("--threads", type=_threads, default=1)
+    build = sub.add_parser("build-lib", help="discover dispersed repeats and tandem satellite monomers")
+    _sources(build)
+    _library_options(build)
+    _mapping_options(build)
+    atom = sub.add_parser("atomize", help="map the library and assign non-overlapping physical intervals")
+    _sources(atom, "--fastas")
+    atom.add_argument("--lib", type=Path, required=True)
+    atom.add_argument("--lib-meta", type=Path, required=True)
+    _mapping_options(atom)
+    _atom_options(atom)
+    compare = sub.add_parser("compare", help="compute histograms, exact within-cluster flux, trees and ordination")
+    compare.add_argument("--atomize-dir", type=Path, required=True)
+    _compare_options(compare)
+    plot = sub.add_parser("plot", help="render five figures as PNG and PDF")
+    plot.add_argument("--atomize-dir", type=Path, required=True)
+    plot.add_argument("--compare-dir", type=Path, required=True)
+    plot.add_argument("--refine-dir", type=Path)
+    plot.add_argument("--truth-bed", type=Path)
+    plot.add_argument("--plot-chromosomes", help="comma-separated chromosomes to display")
+    run = sub.add_parser("run", help="run refinement, library discovery, atomization, comparison and plotting")
+    _sources(run, bed=True)
+    _refine_options(run)
+    _library_options(run)
+    _mapping_options(run)
+    _atom_options(run)
+    _compare_options(run)
+    run.add_argument("--no-refine", action="store_true", help="treat inputs as already refined cores")
+    run.add_argument("--library-records", help="comma-separated sample/chrom keys; default uses all inputs")
+    run.add_argument("--also-standard", action="store_true", help="also map with standard presets when primary sensitivity is sensitive")
+    run.add_argument("--truth-bed", type=Path, help="reference interval overlay for plotting")
+    run.add_argument("--plot-chromosomes", help="comma-separated chromosomes to display")
+    for command in (refine, build, atom, compare, plot, run):
+        command.add_argument("--outdir", type=Path, required=True)
+    return parser
+
+
+def _input_sources(args):
+    from .io_utils import fasta_sources, manifest_sources
+
+    bed = getattr(args, "regions_bed", None)
+    if args.manifest:
+        if bed:
+            raise ValueError("--regions-bed requires --fasta; use start0/end0 in a manifest")
+        return manifest_sources(args.manifest)
+    return fasta_sources(args.fasta, bed)
+
+
+def _refine(args, sources, outdir):
+    from .refine import refine_sources
+
+    return refine_sources(sources, outdir, window_bp=args.window_bp, smooth_bp=args.smooth_bp,
+                          threshold_frac=args.threshold_frac, method=args.method,
+                          fine_window_bp=args.fine_window_bp, min_core_bp=args.min_core_bp,
+                          threads=args.threads, refine_mode=args.refine_mode, telomere_guard_bp=args.telomere_guard_bp,
+                          coarse_locator=args.coarse_locator, coarse_trigger_bp=args.coarse_trigger_bp,
+                          coarse_bed=args.coarse_bed, coarse_flank_bp=args.coarse_flank_bp,
+                          top_candidates=args.top_candidates)
+
+
+def _build(args, sources, outdir):
+    from .io_utils import load_sequences
+    from .library import build_library
+
+    return build_library(((src.name, seq) for src, seq in load_sequences(sources)), outdir,
+                         chunk_bp=args.chunk_bp, min_period=args.min_period, max_period=args.max_period,
+                         annotate_lib=args.annotate_lib, annotation_table=args.annotation_table,
+                         minimap2=args.minimap2, threads=args.threads)
+
+
+def _atomize(args, sources, path, meta, outdir, sensitivity):
+    from .atomize import atomize_sources
+
+    return atomize_sources(sources, path, meta, outdir, sensitivity=sensitivity,
+                           min_atom_bp=args.min_atom_bp, threads=args.threads, minimap2=args.minimap2)
+
+
+def _compare(args, atomize_dir, outdir):
+    from .compare import compare_atoms
+
+    return compare_atoms(atomize_dir, outdir, reference_samples=args.reference_samples,
+                         gene_dist=args.gene_dist, div_bins=args.div_bins)
+
+
+def _plot(args, atomize_dir, compare_dir, outdir, refine_dir):
+    from .plot import plot_results
+
+    return plot_results(atomize_dir, compare_dir, outdir, refine_dir=refine_dir, truth_bed=args.truth_bed,
+                        chromosomes=args.plot_chromosomes)
+
+
+def _run_pipeline(args):
+    from .io_utils import write_tsv
+
+    started = perf_counter()
+    times = {}
+    out = args.outdir
+    out.mkdir(parents=True, exist_ok=True)
+    sources = _input_sources(args)
+    if args.also_standard and args.sensitivity != "sensitive":
+        raise ValueError("--also-standard requires --sensitivity sensitive")
+    if args.no_refine and (args.coarse_bed or args.coarse_locator in {"native", "bed"}):
+        raise ValueError("A coarse locator requires refinement; remove --no-refine")
+
+    def stage(label, function, *values):
+        start = perf_counter()
+        result = function(*values)
+        times[label] = perf_counter() - start
+        print(f"{label}\t{times[label]:.3f} s", flush=True)
+        return result
+
+    refine_dir = None if args.no_refine else out / "refine"
+    if refine_dir is not None:
+        sources = stage("refine", _refine, args, sources, refine_dir)
+    build_sources = sources
+    if args.library_records:
+        keys = set(args.library_records.split(","))
+        unmatched = keys - {src.key for src in sources}
+        if unmatched:
+            raise ValueError(f"Library records missing from inputs: {', '.join(sorted(unmatched))}")
+        build_sources = [src for src in sources if src.key in keys]
+    fields = ("sample", "chrom", "fasta_path", "record", "start0", "end0")
+    write_tsv(out / "core_manifest.tsv", fields, (
+        dict(sample=src.sample, chrom=src.chrom, fasta_path=src.path, record=src.record,
+             start0=src.start0, end0=src.end0) for src in sources
+    ))
+    lib = out / "build-lib"
+    stage("build-lib", _build, args, build_sources, lib)
+    fasta, meta = lib / "centatom_lib.fa", lib / "centatom_lib_meta.tsv"
+    if args.also_standard:
+        stage("atomize_standard", _atomize, args, sources, fasta, meta, out / "atomize_standard", "standard")
+    atomdir = out / "atomize"
+    stage(f"atomize_{args.sensitivity}", _atomize, args, sources, fasta, meta, atomdir, args.sensitivity)
+    stage("compare", _compare, args, atomdir, out / "compare")
+    stage("plot", _plot, args, atomdir, out / "compare", out / "plot", refine_dir)
+    (out / "run_manifest.json").write_text(json.dumps({
+        "version": __version__, "parameters": vars(args), "stage_seconds": times,
+        "total_seconds": perf_counter() - started,
+        "n_cores": len(sources), "library_records": [src.key for src in build_sources],
+    }, indent=2, default=str) + "\n")
+
+
+def main(argv=None):
+    args = _parser().parse_args(argv)
+    for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ[key] = "1"
+    from threadpoolctl import threadpool_limits
+
+    try:
+        with threadpool_limits(limits=1, user_api="blas"):
+            if args.command == "refine":
+                _refine(args, _input_sources(args), args.outdir)
+            elif args.command == "build-lib":
+                _build(args, _input_sources(args), args.outdir)
+            elif args.command == "atomize":
+                _atomize(args, _input_sources(args), args.lib, args.lib_meta, args.outdir, args.sensitivity)
+            elif args.command == "compare":
+                _compare(args, args.atomize_dir, args.outdir)
+            elif args.command == "plot":
+                _plot(args, args.atomize_dir, args.compare_dir, args.outdir, args.refine_dir)
+            else:
+                _run_pipeline(args)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"centatom {args.command}: {error}", file=sys.stderr)
+        return 1
+    return 0

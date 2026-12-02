@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "centatom"
+version = "1.0.0"
+description = "Annotation-free centromere localization, de novo repeat decomposition, and pan-centromere comparison"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+authors = [
+    {name = "Congyang Yi"},
+    {name = "Fangpu Han", email = "fphan@genetics.ac.cn"},
+    {name = "Yang Liu", email = "yangliu@genetics.ac.cn"},
+]
+keywords = [
+    "bioinformatics",
+    "genomics",
+    "centromere",
+    "pangenome",
+    "tandem-repeats",
+    "retrotransposons",
+    "telomere-to-telomere",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: C",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "matplotlib>=3.6",
+    "threadpoolctl>=3.1",
+    "POT>=0.9",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+workflows = ["pandas>=2.0", "openpyxl>=3.1", "Pillow>=9.5"]
+
+[project.urls]
+Homepage = "https://github.com/CongyangY/CentAtom"
+Repository = "https://github.com/CongyangY/CentAtom"
+Issues = "https://github.com/CongyangY/CentAtom/issues"
+
+[project.scripts]
+centatom = "centatom.cli:main"
+
+[tool.setuptools]
+packages = ["centatom"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

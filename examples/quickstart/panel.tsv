@@ -1,0 +1,4 @@
+sample	chrom	fasta_path	record
+accA	Chr1	data/accA_Chr1.fa.gz	Chr1
+accB	Chr1	data/accB_Chr1.fa.gz	Chr1
+accC	Chr1	data/accC_Chr1.fa.gz	Chr1

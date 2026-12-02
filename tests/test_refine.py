@@ -1,0 +1,346 @@
+import numpy as np
+import pytest
+
+from centatom.refine import refine_sequence
+
+
+def test_exact_window_boundaries_with_phase_shift_and_reverse_complement():
+    rng = np.random.default_rng(7)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+
+    def random_dna(n):
+        return bytes(rng.choice(bases, n))
+
+    width = 1000
+    repeat = random_dna(173)
+    copies = []
+    for i in range(12):
+        shift = (41 * i) % len(repeat)
+        unit = repeat[shift:] + repeat[:shift]
+        if i % 2:
+            unit = unit.translate(bytes.maketrans(b"ACGT", b"TGCA"))[::-1]
+        copies.append((unit * 6)[:width])
+    sequence = random_dna(16 * width) + b"".join(copies) + random_dna(19 * width)
+    result = refine_sequence(sequence, window_bp=width, smooth_bp=width)
+    assert (result["start0"], result["end0"]) == (16 * width, 28 * width)
+
+
+def test_three_segments_match_exhaustive_least_squares():
+    from centatom.refine import _high_segment
+
+    signal = np.random.default_rng(14).normal(size=42)
+    candidates = []
+    for start in range(2, len(signal) - 6):
+        for end in range(start + 5, len(signal) - 1):
+            regions = signal[:start], signal[start:end], signal[end:]
+            means = [part.mean() for part in regions]
+            if means[1] > max(means[0], means[2]):
+                residual = sum(np.square(part - mean).sum() for part, mean in zip(regions, means))
+                candidates.append((residual, start, end))
+    assert _high_segment(signal, min_span=5, flank_guard=2) == min(candidates)[1:]
+
+
+def test_global_step_bridges_valley_and_ignores_short_flank_spike():
+    from centatom.refine import _high_segment
+
+    signal = np.zeros(100)
+    signal[2:7] = 1.5
+    signal[25:47] = signal[51:77] = 1
+    assert _high_segment(signal, min_span=14, flank_guard=2) == (25, 77)
+
+
+def test_unobserved_flank_and_flat_sequence():
+    from centatom.refine import _fit_interval
+
+    assert _fit_interval(np.r_[np.ones(24), np.zeros(25)], 1000, 1000) == (0, 24)
+    assert _fit_interval(np.full(24, 0.17), 1000, 1000) == (0, 24)
+    result = refine_sequence(b"N" * 150_000, window_bp=1000)
+    assert result["end0"] == 150_000
+    assert result["edge_hit"] == 1
+    assert result["step_contrast"] == 0
+
+
+@pytest.mark.parametrize("mode", ("te", "satellite"))
+def test_fine_polish_resolves_edges_within_one_fine_window(mode):
+    rng = np.random.default_rng(91)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+
+    def background(n):
+        return bytes(rng.choice(bases, n))
+
+    motif = background(179)
+    sequence = background(92_500) + (motif * 600)[:96_500] + background(51_000)
+    coarse = refine_sequence(sequence, window_bp=10_000, refine_mode=mode, fine_window_bp=0)
+    polished = refine_sequence(sequence, window_bp=10_000, refine_mode=mode, fine_window_bp=2000)
+    assert polished["coarse_start0"] == coarse["start0"]
+    assert polished["coarse_end0"] == coarse["end0"]
+    assert abs(polished["start0"] - 92_500) <= 2000
+    assert abs(polished["end0"] - 189_000) <= 2000
+    assert polished["step_contrast"] > 0
+    assert polished["threshold"] is None
+    assert polished["edge_hit"] == 0
+
+
+def test_long_inputs_scan_coarsely_then_refit_on_cropped_grid():
+    rng = np.random.default_rng(3)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+
+    def random_dna(n):
+        return bytes(rng.choice(bases, n))
+
+    motif = random_dna(179)
+    sequence = random_dna(520_000) + (motif * 3260)[:580_000] + random_dna(530_000)
+    result = refine_sequence(sequence, window_bp=1000, refine_mode="te", fine_window_bp=0)
+    assert result["coarse_window_bp"] == 2000
+    assert len(result["starts"]) == len(result["rank_score"]) == len(result["contrast_score"]) == 1630
+    assert abs(result["start0"] - 520_000) <= 1000
+    assert abs(result["end0"] - 1_100_000) <= 1000
+    legacy = refine_sequence(sequence, window_bp=1000, method="threshold")
+    np.testing.assert_array_equal(result["rank_score"], legacy["smoothed_score"])
+
+
+def test_auto_switches_on_plateau_redundancy_and_exports_independent_scores():
+    rng = np.random.default_rng(119)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+
+    def random_dna(n):
+        return bytes(rng.choice(bases, n))
+
+    flank = random_dna(380_000)
+    flank2 = random_dna(380_000)
+    element = random_dna(8000)
+    # Dispersed copies share k-mers between tiles while each within-tile copy
+    # contributes many distinct k-mers.
+    te_like = flank + b"".join(element + random_dna(12_000) for _ in range(21)) + flank2
+    sat_like = flank + (random_dna(171) * 2500)[:420_000] + flank2
+
+    for seq, expected in ((te_like, "te"), (sat_like, "satellite")):
+        auto = refine_sequence(seq, window_bp=20_000)
+        fixed = refine_sequence(seq, window_bp=20_000, refine_mode=expected)
+        legacy = refine_sequence(seq, window_bp=20_000, method="threshold")
+        assert auto["refine_mode"] == "auto"
+        assert auto["selected_mode"] == fixed["selected_mode"] == expected
+        assert (auto["start0"], auto["end0"]) == (fixed["start0"], fixed["end0"])
+        assert auto["peak_redundancy"] >= auto["baseline_redundancy"]
+        np.testing.assert_array_equal(auto["rank_score"], legacy["smoothed_score"])
+        np.testing.assert_array_equal(auto["active_score"], auto["smoothed_score"])
+        assert not np.array_equal(auto["rank_score"], auto["active_score"])
+
+
+def test_refinement_tsv_keeps_native_grid_and_record_offset(tmp_path):
+    from centatom.io_utils import SequenceSource, read_tsv
+    from centatom.refine import refine_sources
+
+    rng = np.random.default_rng(11)
+    pool = np.frombuffer(b"ACGT", dtype=np.uint8)
+    motif = bytes(rng.choice(pool, 171))
+    flanks = [bytes(rng.choice(pool, 20_000)) for _ in range(2)]
+    record = flanks[0] + (motif * 200)[:32_000] + flanks[1]
+    source = tmp_path / "sequence.fa"
+    source.write_bytes(b">chr\n" + b"N" * 500 + record + b"\n")
+    interval = SequenceSource("sample", "chr", source, "chr", 500, 500 + len(record))
+    refine_sources([interval], tmp_path, window_bp=1000)
+    summary = read_tsv(tmp_path / "refine_summary.tsv")[0]
+    profiles = read_tsv(tmp_path / "window_profiles.tsv.gz")
+
+    assert (summary["refine_mode"], summary["selected_mode"]) == ("auto", "satellite")
+    assert int(profiles[0]["start0"]) == 500
+    assert int(profiles[-1]["end0"]) == 500 + len(record)
+    assert sum(int(row["end0"]) - int(row["start0"]) for row in profiles) == len(record)
+    assert {"contrast_score", "rank_score", "redundancy_score", "active_score"} <= profiles[0].keys()
+
+
+def test_compact_satellite_is_found_while_terminal_tandem_repeat_is_guarded():
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+    rng = np.random.default_rng(732)
+    backbone = bytes(rng.choice(bases, 2_160_000))
+    motif = bytes(rng.choice(bases, 155))
+    core = (motif * 775)[:120_000]
+    terminal = b"TTTAGGG" * 14_285 + b"TTTAG"
+    base_with_telomere = backbone[:-100_000] + terminal
+    assert refine_sequence(base_with_telomere, window_bp=20_000)["selected_mode"] == "te"
+    seq = base_with_telomere[:900_000] + core + base_with_telomere[1_020_000:]
+    predicted = refine_sequence(seq, window_bp=20_000)
+    forced = refine_sequence(seq, window_bp=20_000, refine_mode="satellite")
+    assert predicted["selected_mode"] == forced["selected_mode"] == "satellite"
+    assert predicted["compact_support_bp"] == 120_000
+    assert predicted["telomere_guard_bp"] == 100_000
+    assert predicted["start0"] == forced["start0"] == 900_000
+    assert predicted["end0"] == forced["end0"] == 1_020_000
+    assert 900_000 <= predicted["peak_start0"] < 1_020_000
+    assert np.all(predicted["active_score"][-5:] == 0)
+
+
+def test_native_localizes_a_small_te_core_in_a_chromosome_with_distributed_arm_repeats():
+    rng = np.random.default_rng(842)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+
+    def random_dna(n):
+        return bytes(rng.choice(bases, n))
+
+    ubiquitous, core_te = random_dna(12_000), random_dna(27_000)
+    tiles = [ubiquitous * 3 + random_dna(44_000) for _ in range(80)]
+    tiles[31:33] = [core_te * 2 + random_dna(26_000) for _ in range(2)]
+    sequence = b"".join(tiles)
+    start, end = 31 * 80_000, 33 * 80_000
+    options = dict(window_bp=10_000, coarse_flank_bp=200_000, fine_window_bp=0)
+
+    native = refine_sequence(sequence, coarse_locator="native", **options)
+    assert native["selected_mode"] == "te"
+    assert native["coarse_start0"] <= start < end <= native["coarse_end0"]
+    assert start <= native["peak_start0"] < end
+    assert abs(native["start0"] - start) <= 40_000
+    assert abs(native["end0"] - end) <= 40_000
+
+
+def test_native_satellite_ignores_chromosome_tip_and_auto_switches_by_length():
+    rng = np.random.default_rng(65)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+    motif = bytes(rng.choice(bases, 171))
+    backbone = bytes(rng.choice(bases, 4_000_000))
+    start, end = 1_500_000, 2_300_000
+    sequence = backbone[:start] + (motif * 5000)[:end - start] + backbone[end:-80_000] + b"TTAGGG" * 13_333 + b"TT"
+    options = dict(window_bp=20_000, coarse_flank_bp=300_000, coarse_trigger_bp=3_999_999)
+
+    native = refine_sequence(sequence, coarse_locator="auto", **options)
+    direct = refine_sequence(sequence, coarse_locator="none", **options)
+    assert native["coarse_locator"] == "native"
+    assert direct["coarse_locator"] == "none"
+    assert direct["coarse_profile"] is None
+    assert native["selected_mode"] == direct["selected_mode"] == "satellite"
+    assert start <= native["coarse_peak0"] < end
+    assert not native["coarse_profile"]["eligible"][-1]
+    overlap = min(native["end0"], end) - max(native["start0"], start)
+    union = max(native["end0"], end) - min(native["start0"], start)
+    assert overlap / union >= 0.85
+
+
+def test_bed_locator_pads_candidate_and_preserves_record_coordinates(tmp_path):
+    from centatom.io_utils import SequenceSource, read_tsv
+    from centatom.refine import refine_sources
+
+    rng = np.random.default_rng(207)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+    flank = bytes(rng.choice(bases, 50_000))
+    motif = bytes(rng.choice(bases, 171))
+    path = tmp_path / "sample.fa"
+    path.write_bytes(b">chr\n" + b"N" * 1000 + flank + (motif * 251)[:42_000] + flank + b"\n")
+    bed = tmp_path / "base.bed"
+    bed.write_text("chr\t52000\t92000\tsample/chr\n")
+    output = tmp_path / "out"
+    refine_sources([SequenceSource("sample", "chr", path, "chr", 1000)], output,
+                   coarse_bed=bed, coarse_flank_bp=20_000, window_bp=1000)
+
+    row, = read_tsv(output / "refine_summary.tsv")
+    assert row["coarse_locator"] == "bed"
+    assert (row["candidate_start0"], row["candidate_end0"]) == ("32000", "112000")
+    assert (row["refined_start0"], row["refined_end0"]) == ("51000", "93000")
+    assert (output / "coarse_candidates.bed").read_text() == bed.read_text()
+
+
+@pytest.mark.parametrize("unit", (b"ATTCC", b"GAA", b"TTTAGGG", 92, 155, 171, 178))
+def test_monomer_periodicity_separates_diverged_arrays_from_short_harmonics(unit):
+    from centatom.refine import _monomer_periodicity_check
+
+    rng = np.random.default_rng(20)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+    is_monomer = isinstance(unit, int)
+    motif = bytes(rng.choice(bases, unit)) if is_monomer else unit
+    array = np.resize(np.frombuffer(motif, dtype=np.uint8), 20_000)
+    mutated = rng.choice(len(array), size=800, replace=False)
+    array[mutated] = rng.choice(bases, len(mutated))
+    assert _monomer_periodicity_check(array.tobytes()) is is_monomer
+
+
+@pytest.mark.parametrize("repeat", (b"ATTCC", b"GAA"))
+def test_candidate_auto_rejects_microsatellite_and_recovers_genuine_monomer(repeat):
+    rng = np.random.default_rng(95)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+    backbone = rng.choice(bases, 1_800_000).tobytes()
+    simple = (repeat * (360_000 // len(repeat)))[:360_000]
+    sequence = backbone[:200_000] + simple + backbone[560_000:]
+    control = refine_sequence(sequence, window_bp=20_000)
+    assert control["peak_redundancy"] > 0.95
+    assert control["selected_mode"] == "te"
+    motif = rng.choice(bases, 178).tobytes()
+    start, end = 1_000_000, 1_260_000
+    sequence = sequence[:start] + (motif * 1500)[:end - start] + sequence[end:]
+    result = refine_sequence(sequence, window_bp=20_000)
+    assert result["selected_mode"] == "satellite"
+    assert (result["start0"], result["end0"]) == (start, end)
+    assert not np.any(result["active_score"][12:26])
+
+
+@pytest.mark.parametrize(("repeat", "period"), ((b"ATTCC", 171), (b"GAA", 178)))
+def test_native_compact_satellite_straddles_coarse_tiles_and_beats_short_array(repeat, period):
+    rng = np.random.default_rng(138)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+    backbone = rng.choice(bases, 8_000_000).tobytes()
+    simple = repeat * (1_200_000 // len(repeat))
+    motif = rng.choice(bases, period).tobytes()
+    start, end = 3_960_000, 4_040_000
+    sequence = (backbone[:800_000] + simple + backbone[2_000_000:start]
+                + (motif * 500)[:end - start] + backbone[end:])
+    result = refine_sequence(sequence, coarse_locator="native", window_bp=20_000, coarse_flank_bp=300_000)
+    assert result["selected_mode"] == "satellite"
+    assert result["locator_window_bp"] == 20_000
+    assert start <= result["coarse_peak0"] < end
+    assert (result["start0"], result["end0"]) == (start, end)
+
+
+@pytest.mark.parametrize("repeat", (b"ATTCC", b"GAA"))
+def test_native_te_recovers_core_from_imperfect_microsatellite_island(repeat):
+    rng = np.random.default_rng(842)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+    arm_te, core_te = (rng.choice(bases, n).tobytes() for n in (12_000, 27_000))
+    width = 80_000
+    tiles = [arm_te * 3 + rng.choice(bases, 44_000).tobytes() for _ in range(80)]
+    tiles[31:35] = [core_te * 2 + rng.choice(bases, 26_000).tobytes() for _ in range(4)]
+    island = np.resize(np.frombuffer(repeat, dtype=np.uint8), 11 * width)
+    changed = rng.choice(len(island), len(island) // 25, replace=False)
+    island[changed] = rng.choice(bases, len(changed))
+    tiles[8:19] = [island[i:i + width].tobytes() for i in range(0, len(island), width)]
+    result = refine_sequence(b"".join(tiles), coarse_locator="native", window_bp=10_000,
+                             coarse_flank_bp=200_000, fine_window_bp=0)
+    start, end = 31 * width, 35 * width
+    assert result["selected_mode"] == "te"
+    assert start <= result["coarse_peak0"] < end
+    assert start <= result["peak_start0"] < end
+    assert abs(result["start0"] - start) <= 40_000
+    assert abs(result["end0"] - end) <= 40_000
+    assert not result["coarse_profile"]["eligible"][8:19].any()
+
+
+def test_native_candidates_bed_is_nonoverlapping_and_round_trips_primary(tmp_path):
+    from centatom.io_utils import SequenceSource, read_tsv
+    from centatom.refine import refine_sources
+
+    rng = np.random.default_rng(45)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+    backbone = rng.choice(bases, 3_200_000)
+    arrays = [(480_000, 880_000), (1_360_000, 1_840_000), (2_360_000, 2_720_000)]
+    for start, end in arrays:
+        backbone[start:end] = np.resize(rng.choice(bases, 171), end - start)
+    path = tmp_path / "test.fa"
+    path.write_bytes(b">chr\n" + backbone.tobytes() + b"\n")
+    source = SequenceSource("sample", "chr", path, "chr")
+    native = tmp_path / "native"
+    options = dict(window_bp=20_000, coarse_flank_bp=160_000)
+    refine_sources([source], native, coarse_locator="native", **options)
+    candidates_path = native / "coarse_candidates.bed"
+    rows = [line.split("\t") for line in candidates_path.read_text().splitlines()]
+    assert [int(row[5]) for row in rows] == [1, 2, 3]
+    assert all(row[0] == "chr" and row[3] == "sample/chr" and float(row[4]) >= 0.65 for row in rows)
+    intervals = sorted((int(row[1]), int(row[2])) for row in rows)
+    assert all(right <= next_left for (_, right), (next_left, _) in zip(intervals, intervals[1:]))
+    assert all(min(end, b) - max(start, a) >= 0.75 * (end - start)
+               for (a, b), (start, end) in zip(intervals, arrays))
+
+    primary = tmp_path / "primary"
+    refine_sources([source], primary, coarse_locator="native", top_candidates=1, **options)
+    assert (primary / "coarse_candidates.bed").read_text().splitlines() == ["\t".join(rows[0])]
+    assert (primary / "refined_centromeres.bed").read_bytes() == (native / "refined_centromeres.bed").read_bytes()
+    external = tmp_path / "external"
+    refine_sources([source], external, coarse_bed=candidates_path, **options)
+    summary, = read_tsv(external / "refine_summary.tsv")
+    assert (summary["coarse_start0"], summary["coarse_end0"]) == tuple(rows[0][1:3])
