@@ -20,7 +20,7 @@ from matplotlib.path import Path as MplPath
 import matplotlib.patches as mpatches
 import numpy as np
 
-from ..fast_kmer import canonical_kmers
+from ..fast_kmer import canonical_kmers, tfidf_matrix
 from ..io_utils import load_sequences, manifest_sources, read_fasta, read_tsv
 
 
@@ -75,42 +75,49 @@ def _parse_svg_transform(transform_attr: str):
 
 
 def _svg_path_to_mpl(d_attr: str, dx: float, dy: float, height: float):
-    tokens = re.findall(r"[MLQZmlqz]|[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", d_attr or "")
+    tokens = re.findall(r"[MLQZCmlqzc]|[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", d_attr or "")
     verts = []
     codes = []
     i = 0
     cmd = None
-    cur_x, cur_y = 0.0, 0.0
     while i < len(tokens):
         tok = tokens[i]
-        if re.match(r"^[MLQZmlqz]$", tok):
-            cmd = tok
+        if re.match(r"^[MLQZCmlqzc]$", tok):
+            cmd = tok.upper()
             i += 1
-            if cmd in ("Z", "z"):
+            if cmd == "Z":
                 verts.append((0.0, 0.0))
                 codes.append(MplPath.CLOSEPOLY)
                 cmd = None
             continue
-        if cmd in ("M", "L"):
+        if cmd in ("M", "L") and i + 1 < len(tokens):
             x = float(tokens[i]) + dx
             y = height - (float(tokens[i + 1]) + dy)
-            cur_x, cur_y = x, y
             verts.append((x, y))
             codes.append(MplPath.MOVETO if cmd == "M" else MplPath.LINETO)
             if cmd == "M":
                 cmd = "L"
             i += 2
-        elif cmd == "Q":
+        elif cmd == "Q" and i + 3 < len(tokens):
             cx = float(tokens[i]) + dx
             cy = height - (float(tokens[i + 1]) + dy)
             x = float(tokens[i + 2]) + dx
             y = height - (float(tokens[i + 3]) + dy)
-            cur_x, cur_y = x, y
             verts.append((cx, cy))
             codes.append(MplPath.CURVE3)
             verts.append((x, y))
             codes.append(MplPath.CURVE3)
             i += 4
+        elif cmd == "C" and i + 5 < len(tokens):
+            c1x = float(tokens[i]) + dx
+            c1y = height - (float(tokens[i + 1]) + dy)
+            c2x = float(tokens[i + 2]) + dx
+            c2y = height - (float(tokens[i + 3]) + dy)
+            x = float(tokens[i + 4]) + dx
+            y = height - (float(tokens[i + 5]) + dy)
+            verts.extend([(c1x, c1y), (c2x, c2y), (x, y)])
+            codes.extend([MplPath.CURVE4, MplPath.CURVE4, MplPath.CURVE4])
+            i += 6
         else:
             i += 1
     if not verts:
@@ -266,12 +273,20 @@ def render_svg_to_format(svg_markup: str, fmt: str, dpi: int = 300) -> bytes:
                 cx = _safe_float(node.attrib.get("cx"), 0.0) + nx
                 cy = vb_h - (_safe_float(node.attrib.get("cy"), 0.0) + ny)
                 r = _safe_float(node.attrib.get("r"), 2.0)
-                fc, fa = _parse_color_and_alpha(node.attrib.get("fill", "#000000"), node.attrib.get("opacity"))
-                ec, ea = _parse_color_and_alpha(node.attrib.get("stroke", "none"), node.attrib.get("opacity"))
+                fc, fa = _parse_color_and_alpha(
+                    node.attrib.get("fill", "#000000"),
+                    node.attrib.get("fill-opacity") or node.attrib.get("opacity"),
+                )
+                ec, ea = _parse_color_and_alpha(
+                    node.attrib.get("stroke", "none"),
+                    node.attrib.get("stroke-opacity") or node.attrib.get("opacity"),
+                )
+                lw = _safe_float(node.attrib.get("stroke-width"), 0.6) * 0.75
                 circ = mpatches.Circle(
                     (cx, cy), r,
                     facecolor=fc if fc else "none",
                     edgecolor=ec if ec else "none",
+                    linewidth=lw if ec else 0.0,
                     alpha=fa if fc else ea,
                 )
                 ax.add_patch(circ)
@@ -424,34 +439,72 @@ def write_summary_xlsx(rows: list[dict], xlsx_path: Path) -> Path:
     return xlsx_path
 
 
+CACHE_SCHEMA_VER = 2
+
+
+def _weighted_quantiles(vals: list[float] | np.ndarray, weights: list[float] | np.ndarray, qs=(0.25, 0.50, 0.75)):
+    v = np.asarray(vals, dtype=np.float64)
+    w = np.asarray(weights, dtype=np.float64)
+    mask = np.isfinite(v) & np.isfinite(w) & (w > 0)
+    if not mask.any():
+        return [None for _ in qs]
+    v, w = v[mask], w[mask]
+    order = np.argsort(v)
+    v, w = v[order], w[order]
+    cw = np.cumsum(w)
+    tot = cw[-1]
+    if tot <= 0:
+        return [None for _ in qs]
+    return [float(v[min(len(v) - 1, int(np.searchsorted(cw, q * tot)))]) for q in qs]
+
+
 def _spacing_from_seq_chunks(chunks: list[tuple[bytes, float]], max_lag: int = 400):
-    """Compute 1-bp resolution canonical 12-mer nearest self-spacing spectrum across 50..max_lag bp."""
-    counts = np.zeros(max_lag + 1, dtype=np.float64)
+    """Vectorized 1-bp canonical 12-mer 1st+2nd neighbor self-spacing spectrum (Manuscript Fig. S1B algorithm)."""
+    bins = np.arange(50, max_lag + 2)
+    counts = np.zeros(max_lag - 50 + 1, dtype=np.float64)
+    total_valid = 0
     for seq, weight in chunks:
         if len(seq) < 60:
             continue
         codes = canonical_kmers(seq, 12)
-        last_seen: dict[int, int] = {}
-        for pos, code in enumerate(codes.tolist()):
-            if code < 0:
-                continue
-            prev = last_seen.get(code)
-            if prev is not None:
-                lag = pos - prev
-                if 50 <= lag <= max_lag:
-                    counts[lag] += weight
-            last_seen[code] = pos
+        valid_idx = np.flatnonzero(codes >= 0)
+        if valid_idx.size < 4:
+            continue
+        total_valid += int(valid_idx.size)
+        valid_codes = codes[valid_idx]
+        order = np.argsort(valid_codes, kind="mergesort")
+        sc, sp = valid_codes[order], valid_idx[order]
+        same1 = sc[1:] == sc[:-1]
+        d1 = sp[1:] - sp[:-1]
+        sel1 = d1[same1 & (d1 >= 50) & (d1 <= max_lag)]
+        if sel1.size:
+            c1, _ = np.histogram(sel1, bins=bins)
+            counts += weight * c1
+        if sc.size > 2:
+            same2 = sc[2:] == sc[:-2]
+            d2 = sp[2:] - sp[:-2]
+            sel2 = d2[same2 & (d2 >= 50) & (d2 <= max_lag)]
+            if sel2.size:
+                c2, _ = np.histogram(sel2, bins=bins)
+                counts += 0.5 * weight * c2
 
     lags = list(range(50, max_lag + 1))
-    smoothed = np.convolve(counts, np.array([0.22, 0.62, 1.0, 0.62, 0.22]), mode="same")
-    peak_val = float(smoothed[55:max_lag].max()) if max_lag > 55 else 0.0
-    if peak_val > 0:
-        dom_lag = int(55 + np.argmax(smoothed[55:max_lag]))
-        norm_vals = [round(float(smoothed[l] / peak_val), 4) for l in lags]
+    smoothed = np.convolve(counts, np.array([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]), mode="same")
+    # Require a genuine tandem enrichment above baseline noise (as in Fig. S1B)
+    raw_density = smoothed / max(1, total_valid)
+    peak_slice = smoothed[5:] if len(smoothed) > 5 else smoothed
+    peak_val = float(peak_slice.max()) if peak_slice.size else 0.0
+    baseline_med = float(np.median(smoothed)) if smoothed.size else 0.0
+    has_peak = peak_val > 0 and (raw_density.max() >= 0.008 or peak_val >= max(8.0, 3.2 * baseline_med))
+    if has_peak:
+        dom_lag = int(55 + np.argmax(smoothed[5:]))
+        norm_vals = [round(float(v / peak_val), 4) for v in smoothed]
+        dimer_lag = dom_lag * 2 if dom_lag * 2 <= max_lag else 0
     else:
         dom_lag = 0
-        norm_vals = [0.0 for _ in lags]
-    dimer_lag = dom_lag * 2 if 0 < dom_lag * 2 <= max_lag and peak_val > 0 else 0
+        dimer_lag = 0
+        scale = max(peak_val * 4.0, 1.0)
+        norm_vals = [round(float(v / scale), 4) for v in smoothed]
     return counts, lags, norm_vals, dom_lag, dimer_lag
 
 
@@ -461,46 +514,69 @@ def _compute_12mer_spacing_spectrum(lib_fasta: Path, max_lag: int = 400):
     if lib_fasta.is_file():
         for name, seq in read_fasta(lib_fasta):
             if len(seq) >= 60:
-                chunks.append((seq[:25000], 3.0 if "_SAT_" in name else 0.5))
+                chunks.append((seq[:30000], 3.0 if "_SAT_" in name else 0.5))
     _, lags, norm_vals, dom_lag, dimer_lag = _spacing_from_seq_chunks(chunks, max_lag=max_lag)
     return lags, norm_vals, dom_lag, dimer_lag
 
 
-def _compute_selfsim_upper(seq: bytes, n_bins: int = 28) -> list[float]:
-    """Compute real pairwise 11-mer cosine self-similarity upper triangle (n_bins x n_bins) across a genomic window."""
+def _compute_selfsim_right_triangle(seq: bytes, n_bins: int = 108) -> tuple[float, list[list[int]]]:
+    """Compute high-resolution 108x108 TF-IDF k-mer cosine self-similarity right-triangle RLE spans (Manuscript Fig. 1D)."""
     L = len(seq)
-    if L < n_bins * 20:
-        return [1.0 if i == j else 0.0 for i in range(n_bins) for j in range(i, n_bins)]
+    if L < n_bins * 25:
+        return 0.28, []
     edges = np.linspace(0, L, n_bins + 1, dtype=int)
-    vecs = np.zeros((n_bins, 2048), dtype=np.float32)
-    for b in range(n_bins):
-        chunk = seq[edges[b]:edges[b + 1]]
-        if len(chunk) > 48000:
-            # Sample 3 sub-slices across large windows so multi-Mb wheat cores stay <15 ms
-            s_len = 16000
-            mid = len(chunk) // 2
-            chunk = chunk[:s_len] + chunk[max(0, mid - s_len // 2):mid + s_len // 2] + chunk[-s_len:]
-        if len(chunk) >= 15:
-            codes = canonical_kmers(chunk, 11)
-            valid = codes[codes >= 0]
-            if valid.size > 0:
-                hashed = valid & 2047
-                vecs[b] = np.bincount(hashed, minlength=2048).astype(np.float32)
-                norm = float(np.linalg.norm(vecs[b]))
-                if norm > 0:
-                    vecs[b] /= norm
-    sim = np.clip(vecs @ vecs.T, 0.0, 1.0)
-    return [round(float(sim[i, j]), 3) for i in range(n_bins) for j in range(i, n_bins)]
+    sample_rate = 16 if L <= 8_000_000 else 32
+    mat = tfidf_matrix((seq[edges[b]:edges[b + 1]] for b in range(n_bins)), sample_rate=sample_rate)
+    S = (mat @ mat.T).toarray()
+    np.fill_diagonal(S, 0.0)
+    pos = S[np.triu_indices(n_bins, k=1)]
+    pos_nz = pos[pos > 1e-4]
+    vmax = float(np.quantile(pos_nz, 0.985)) if pos_nz.size >= 8 else (float(pos.max()) if pos.size else 0.28)
+    vmax = max(vmax, 0.04)
+    vmin = float(np.quantile(pos, 0.20)) if pos.size else 0.0
+
+    # Fill diagonal smoothly from immediate off-diagonal repeat neighborhood so single-copy arms stay white
+    for idx in range(n_bins):
+        nb_vals = []
+        if idx > 0:
+            nb_vals.append(S[idx, idx - 1])
+        if idx + 1 < n_bins:
+            nb_vals.append(S[idx, idx + 1])
+        S[idx, idx] = max(nb_vals) if nb_vals else 0.0
+
+    # Encode lower-left right triangle (0 <= j <= i < n_bins) into 32 quantized color levels with horizontal run-length merging
+    spans: list[list[int]] = []
+    denom = max(vmax - vmin * 0.5, 1e-5)
+    for i in range(n_bins):
+        row_vals = S[i, :i + 1]
+        levels = np.clip(np.rint(((row_vals - vmin * 0.5) / denom) * 32.0), 0, 32).astype(int)
+        j = 0
+        while j <= i:
+            lv = int(levels[j])
+            if lv <= 1:
+                j += 1
+                continue
+            j_end = j + 1
+            while j_end <= i and int(levels[j_end]) == lv:
+                j_end += 1
+            spans.append([i, j, j_end, lv])
+            j = j_end
+    return round(vmax, 3), spans
 
 
-def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsim_bins: int = 28) -> dict:
-    """Compute and cache per-locus self-similarity matrices + per-locus 12-mer spacing spectra once per run."""
+def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsim_bins: int = 108) -> dict:
+    """Compute and cache per-locus 108x108 TF-IDF self-similarity matrices + 1-bp monomer spectra once per run."""
     cache_path = outdir / "refine" / "studio_locus_cache.json"
     expected_keys = [f"{r['sample']}/{r['chrom']}" for r in refine_rows[:24]]
     if cache_path.is_file():
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
-            if cached.get("keys") == expected_keys and "loci" in cached:
+            if (
+                cached.get("schema") == CACHE_SCHEMA_VER
+                and cached.get("keys") == expected_keys
+                and cached.get("n_bins") == n_selfsim_bins
+                and "loci" in cached
+            ):
                 return cached
         except Exception:
             pass
@@ -515,9 +591,9 @@ def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsi
         c0 = _safe_int(r.get("refined_start0"), s0)
         c1 = _safe_int(r.get("refined_end0"), s1)
         core_len = max(1, c1 - c0)
-        flank = min(max(60_000, int(0.28 * core_len)), max(0, (s1 - s0 - core_len) // 2))
-        if c0 - s0 > 10_000 or s1 - c1 > 10_000:
-            flank = max(flank, min(250_000, int(0.25 * core_len)))
+        flank = min(max(80_000, int(0.32 * core_len)), max(0, (s1 - s0 - core_len) // 2))
+        if c0 - s0 > 15_000 or s1 - c1 > 15_000:
+            flank = max(flank, min(350_000, int(0.30 * core_len)))
         w0 = max(s0, c0 - flank)
         w1 = min(s1, c1 + flank) if s1 > w0 else c1
         fasta_p = Path(r["fasta_path"])
@@ -534,29 +610,33 @@ def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsi
             ))
 
     loci_data = {}
-    pooled_counts = np.zeros(401, dtype=np.float64)
+    pooled_counts = np.zeros(351, dtype=np.float64)
     if win_sources:
         try:
             for src, win_seq in load_sequences(win_sources):
                 key_str = f"{src.sample}/{src.chrom}"
                 w0, w1, c0, c1 = meta_by_key[key_str]
-                tri = _compute_selfsim_upper(win_seq, n_bins=n_selfsim_bins)
+                vmax_s, spans_s = _compute_selfsim_right_triangle(win_seq, n_bins=n_selfsim_bins)
                 rel_c0 = max(0, c0 - w0)
                 rel_c1 = min(len(win_seq), c1 - w0)
                 core_seq = win_seq[rel_c0:rel_c1]
-                # Sample up to 6 windows x 20 kb across the refined core for fast, representative 12-mer periodicity
-                if len(core_seq) <= 120_000:
+                if len(core_seq) <= 250_000:
                     chunks = [(core_seq, 1.0)]
                 else:
-                    starts = np.linspace(0, len(core_seq) - 20_000, 6, dtype=int)
-                    chunks = [(core_seq[int(st):int(st) + 20_000], 1.0) for st in starts]
+                    mid = len(core_seq) // 2
+                    chunks = [
+                        (core_seq[max(0, mid - 125_000):min(len(core_seq), mid + 125_000)], 1.0),
+                        (core_seq[:60_000], 0.5),
+                        (core_seq[-60_000:], 0.5),
+                    ]
                 cnts, lags, dens, dom_p, dim_p = _spacing_from_seq_chunks(chunks, max_lag=400)
                 pooled_counts += cnts
                 loci_data[key_str] = {
                     "win_start0": w0,
                     "win_end0": w1,
                     "n_bins": n_selfsim_bins,
-                    "selfsim_tri": tri,
+                    "selfsim_vmax": vmax_s,
+                    "selfsim_spans": spans_s,
                     "spacing": {
                         "lags": lags,
                         "density": dens,
@@ -568,16 +648,19 @@ def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsi
             pass
 
     lags_all = list(range(50, 401))
-    sm_all = np.convolve(pooled_counts, np.array([0.22, 0.62, 1.0, 0.62, 0.22]), mode="same")
-    pk_all = float(sm_all[55:400].max()) if pooled_counts.sum() > 0 else 0.0
-    if pk_all > 0:
-        dom_all = int(55 + np.argmax(sm_all[55:400]))
-        dens_all = [round(float(sm_all[l] / pk_all), 4) for l in lags_all]
+    sm_all = np.convolve(pooled_counts, np.array([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]), mode="same")
+    pk_all = float(sm_all[5:].max()) if pooled_counts.sum() > 0 else 0.0
+    base_all = float(np.median(sm_all)) if sm_all.size else 0.0
+    if pk_all > 0 and pk_all >= max(8.0, 3.0 * base_all):
+        dom_all = int(55 + np.argmax(sm_all[5:]))
+        dens_all = [round(float(v / pk_all), 4) for v in sm_all]
         dim_all = dom_all * 2 if dom_all * 2 <= 400 else 0
     else:
-        dom_all, dim_all, dens_all = 0, 0, []
+        dom_all, dim_all, dens_all = 0, 0, [round(float(v / max(pk_all * 4.0, 1.0)), 4) for v in sm_all] if pooled_counts.sum() > 0 else []
 
     result = {
+        "schema": CACHE_SCHEMA_VER,
+        "n_bins": n_selfsim_bins,
         "keys": expected_keys,
         "loci": loci_data,
         "pooled_spacing": {
@@ -595,15 +678,49 @@ def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsi
     return result
 
 
+def _rank_clusters(atoms: list[dict]) -> tuple[dict[str, int], list[dict]]:
+    """Map repeat clusters to crisp subfamily color slots (0: SAT I, 1: SAT II, 2: Minor SAT, 3: REP I, 4: REP II, 5: Other REP)."""
+    sat_bp: Counter = Counter()
+    rep_bp: Counter = Counter()
+    fam_by_cls: dict[str, Counter] = defaultdict(Counter)
+    for a in atoms:
+        cls = a["cluster"] or a["channel"]
+        if a["channel"] == "SAT":
+            sat_bp[cls] += a["bp"]
+        else:
+            rep_bp[cls] += a["bp"]
+        if a.get("family") and a["family"] != cls:
+            fam_by_cls[cls][a["family"]] += a["bp"]
+
+    rank_map: dict[str, int] = {}
+    legend_items: list[dict] = []
+    for idx, (cls, bp_val) in enumerate(sat_bp.most_common()):
+        slot = 0 if idx == 0 else (1 if idx == 1 else 2)
+        rank_map[cls] = slot
+        if idx < 2:
+            fam = fam_by_cls[cls].most_common(1)[0][0] if fam_by_cls[cls] else ""
+            lbl = f"{cls} ({fam})" if fam else cls.replace("SAT_C_", "SAT subfamily ")
+            legend_items.append({"slot": slot, "label": lbl[:28], "bp": bp_val})
+    for idx, (cls, bp_val) in enumerate(rep_bp.most_common()):
+        slot = 3 if idx == 0 else (4 if idx == 1 else 5)
+        rank_map[cls] = slot
+        if idx < 2:
+            fam = fam_by_cls[cls].most_common(1)[0][0] if fam_by_cls[cls] else ""
+            lbl = f"{cls} ({fam})" if fam else cls.replace("REP_C_", "Retro-TE ")
+            legend_items.append({"slot": slot, "label": lbl[:28], "bp": bp_val})
+    return rank_map, legend_items
+
+
 def _compress_barcode_segments(
     atoms: list[dict],
     span_start: int,
     span_end: int,
     coord_denom: float,
     coord_origin: int,
-    n_bins: int = 240,
+    n_bins: int = 340,
+    rank_map: dict[str, int] | None = None,
 ) -> list[dict]:
-    """Losslessly compress potentially thousands of monomer atoms across [span_start, span_end] into <=n_bins visual blocks."""
+    """High-resolution 340-column physical barcode preserving narrow nested retrotransposon islands & subfamily slots."""
     span = max(1, span_end - span_start)
     denom = max(1.0, float(coord_denom))
     if not atoms:
@@ -614,11 +731,14 @@ def _compress_barcode_segments(
             s0 = max(span_start, a["start0"])
             s1 = min(span_end, a["end0"])
             if s1 > s0:
+                cls = a["cluster"] or a["channel"]
+                slot = rank_map.get(cls, 0 if a["channel"] == "SAT" else 3) if rank_map else (0 if a["channel"] == "SAT" else 3)
                 segs.append({
                     "u0": round((s0 - coord_origin) / denom, 4),
                     "u1": round((s1 - coord_origin) / denom, 4),
                     "ch": a["channel"],
-                    "cls": a["cluster"],
+                    "cls": cls,
+                    "slot": slot,
                     "djc": round(a["div_jc"], 4),
                 })
         return segs
@@ -634,6 +754,7 @@ def _compress_barcode_segments(
         a1 = min(span_end, a["end0"])
         if a1 <= a0:
             continue
+        cls = a["cluster"] or a["channel"]
         b_lo = max(0, min(n_bins - 1, int((a0 - span_start) / bin_w)))
         b_hi = max(0, min(n_bins - 1, int((a1 - 1 - span_start) / bin_w)))
         for b in range(b_lo, b_hi + 1):
@@ -645,7 +766,7 @@ def _compress_barcode_segments(
                     bin_sat[b] += ov
                 else:
                     bin_rep[b] += ov
-                bin_cls[b][(a["channel"], a["cluster"])] += ov
+                bin_cls[b][(a["channel"], cls)] += ov
                 bin_djc[b] += ov * a["div_jc"]
 
     raw_bins = []
@@ -654,13 +775,14 @@ def _compress_barcode_segments(
         if tot <= 0:
             raw_bins.append(None)
             continue
-        # Preserve nested retrotransposon islands when REP occupies >=35% of a visual column
-        chosen_ch = "REP" if bin_rep[b] >= 0.35 * tot else "SAT"
+        # Preserve nested retrotransposon islands (e.g., 5-12 kb ATHILA in 2.6 Mb CEN180) when REP >= 22% of column
+        chosen_ch = "REP" if bin_rep[b] >= 0.22 * tot else "SAT"
         candidates = {cls: w for (ch, cls), w in bin_cls[b].items() if ch == chosen_ch}
         if not candidates:
             (chosen_ch, best_cls), _ = bin_cls[b].most_common(1)[0]
         else:
             best_cls = max(candidates, key=candidates.get)
+        slot = rank_map.get(best_cls, 0 if chosen_ch == "SAT" else 3) if rank_map else (0 if chosen_ch == "SAT" else 3)
         p0 = span_start + b * bin_w
         p1 = p0 + bin_w
         raw_bins.append({
@@ -668,6 +790,7 @@ def _compress_barcode_segments(
             "u1": (p1 - coord_origin) / denom,
             "ch": chosen_ch,
             "cls": best_cls,
+            "slot": slot,
             "djc": bin_djc[b] / tot,
         })
 
@@ -675,7 +798,12 @@ def _compress_barcode_segments(
     for item in raw_bins:
         if item is None:
             continue
-        if merged and merged[-1]["ch"] == item["ch"] and merged[-1]["cls"] == item["cls"] and abs(merged[-1]["u1"] - item["u0"]) < 1e-4:
+        if (
+            merged
+            and merged[-1]["ch"] == item["ch"]
+            and merged[-1]["slot"] == item["slot"]
+            and abs(merged[-1]["u1"] - item["u0"]) < 1e-4
+        ):
             merged[-1]["u1"] = item["u1"]
             merged[-1]["djc"] = 0.5 * (merged[-1]["djc"] + item["djc"])
         else:
@@ -688,7 +816,7 @@ def _compress_barcode_segments(
 
 
 def _compute_core_synteny_links(core_manifest_path: Path, ordered_keys: list[tuple[str, str]], n_bins: int = 24):
-    """Compute windowed 11-mer cosine collinear & inverted synteny blocks between adjacent ordered cores."""
+    """Compute exact TF-IDF k-mer collinear & inverted synteny blocks between adjacent ordered cores."""
     if not core_manifest_path.is_file() or len(ordered_keys) < 2:
         return []
     try:
@@ -699,55 +827,47 @@ def _compute_core_synteny_links(core_manifest_path: Path, ordered_keys: list[tup
     except Exception:
         return []
 
-    def bin_vectors(seq: bytes, rev: bool = False):
-        if rev:
-            comp = bytes.maketrans(b"ACGTNacgtn", b"TGCANtgcan")
-            seq = seq.translate(comp)[::-1]
-        L = max(1, len(seq))
-        edges = np.linspace(0, L, n_bins + 1, dtype=int)
-        vecs = np.zeros((n_bins, 2048), dtype=np.float32)
-        for b in range(n_bins):
-            chunk = seq[edges[b]:edges[b + 1]][:30000]
-            if len(chunk) >= 13:
-                codes = canonical_kmers(chunk, 11)
-                valid_codes = codes[codes >= 0]
-                if valid_codes.size > 0:
-                    hashed = valid_codes & 2047
-                    vecs[b] = np.bincount(hashed, minlength=2048).astype(np.float32)
-                    norm = float(np.linalg.norm(vecs[b]))
-                    if norm > 0:
-                        vecs[b] /= norm
-        return vecs
-
-    fwd_cache = {}
-    rev_cache = {}
-    for key in ordered_keys[:8]:
-        if key in seq_map:
-            fwd_cache[key] = bin_vectors(seq_map[key], rev=False)
-            rev_cache[key] = bin_vectors(seq_map[key], rev=True)
-
+    comp = bytes.maketrans(b"ACGTNacgtn", b"TGCANtgcan")
     ribbons = []
     for r in range(min(len(ordered_keys) - 1, 7)):
         ka, kb = ordered_keys[r], ordered_keys[r + 1]
-        if ka not in fwd_cache or kb not in fwd_cache:
+        if ka not in seq_map or kb not in seq_map:
             continue
-        va = fwd_cache[ka]
-        vb_f = fwd_cache[kb]
-        vb_r = rev_cache[kb]
-        sim_f = va @ vb_f.T
-        sim_r = va @ vb_r.T
-        for blk in range(4):
-            s0, s1 = blk * (n_bins // 4), (blk + 1) * (n_bins // 4)
+        sa = seq_map[ka]
+        sb = seq_map[kb]
+        sb_rev = sb.translate(comp)[::-1]
+        ea = np.linspace(0, max(1, len(sa)), n_bins + 1, dtype=int)
+        eb = np.linspace(0, max(1, len(sb)), n_bins + 1, dtype=int)
+        chunks_all = (
+            [sa[ea[b]:ea[b + 1]] for b in range(n_bins)]
+            + [sb[eb[b]:eb[b + 1]] for b in range(n_bins)]
+            + [sb_rev[eb[b]:eb[b + 1]] for b in range(n_bins)]
+        )
+        try:
+            mat = tfidf_matrix(chunks_all, sample_rate=16)
+            va = mat[:n_bins]
+            vb_f = mat[n_bins:2 * n_bins]
+            vb_r = mat[2 * n_bins:]
+            sim_f = (va @ vb_f.T).toarray()
+            sim_r = (va @ vb_r.T).toarray()
+        except Exception:
+            continue
+        for blk in range(6):
+            s0 = int(round(blk * n_bins / 6))
+            s1 = int(round((blk + 1) * n_bins / 6))
+            if s1 <= s0:
+                continue
             best_f = int(np.argmax(sim_f[s0:s1].mean(axis=0)))
             score_f = float(sim_f[s0:s1].mean(axis=0)[best_f])
             best_r = int(np.argmax(sim_r[s0:s1].mean(axis=0)))
             score_r = float(sim_r[s0:s1].mean(axis=0)[best_r])
-            if max(score_f, score_r) < 0.18:
+            if max(score_f, score_r) < 0.04:
                 continue
-            inverted = score_r > score_f * 1.08
+            inverted = score_r > score_f * 1.12
             t_center = (n_bins - 1 - best_r) if inverted else best_f
-            t0 = max(0.0, (t_center - 2) / n_bins)
-            t1 = min(1.0, (t_center + 3) / n_bins)
+            bw_rel = (s1 - s0) / n_bins
+            t0 = max(0.0, t_center / n_bins - 0.5 * bw_rel)
+            t1 = min(1.0, t0 + bw_rel)
             ribbons.append({
                 "row_a": r,
                 "row_b": r + 1,
@@ -760,63 +880,183 @@ def _compute_core_synteny_links(core_manifest_path: Path, ordered_keys: list[tup
     return ribbons
 
 
-def _build_div_hist_entry(atoms: list[dict], chrom_id: str, label: str) -> dict:
+def _build_div_hist_entry(
+    atoms: list[dict],
+    chrom_id: str,
+    label: str,
+    rank_map: dict[str, int] | None = None,
+    summary_bars: list[dict] | None = None,
+) -> dict:
+    """28-bin physical divergence spectrum (0.00..0.14, step 0.005) + Panel B summary (Manuscript plot.py _age_figure)."""
     total_bp = sum(a["bp"] for a in atoms)
     use_kb = total_bp < 1_500_000
     mass_scale = 1e3 if use_kb else 1e6
     mass_unit = "kb" if use_kb else "Mb"
-    n_div_bins = 14
-    sat_bins = [0.0] * n_div_bins
-    rep_bins = [0.0] * n_div_bins
+    n_div_bins = 28
+    step = 0.005
+    sat1_bins = [0.0] * n_div_bins
+    sat2_bins = [0.0] * n_div_bins
+    rep1_bins = [0.0] * n_div_bins
+    rep2_bins = [0.0] * n_div_bins
     young_bp = 0
     for a in atoms:
-        idx = min(n_div_bins - 1, max(0, int(a["div_jc"] / 0.01)))
+        idx = min(n_div_bins - 1, max(0, int(a["div_jc"] / step)))
+        cls = a["cluster"] or a["channel"]
+        slot = rank_map.get(cls, 0 if a["channel"] == "SAT" else 3) if rank_map else (0 if a["channel"] == "SAT" else 3)
+        val = a["bp"] / mass_scale
         if a["channel"] == "SAT":
-            sat_bins[idx] += a["bp"] / mass_scale
+            if slot == 0:
+                sat1_bins[idx] += val
+            else:
+                sat2_bins[idx] += val
         else:
-            rep_bins[idx] += a["bp"] / mass_scale
+            if slot == 3:
+                rep1_bins[idx] += val
+            else:
+                rep2_bins[idx] += val
         if a["div_jc"] <= 0.03:
             young_bp += a["bp"]
+
+    sat_bins = [s1 + s2 for s1, s2 in zip(sat1_bins, sat2_bins)]
+    rep_bins = [r1 + r2 for r1, r2 in zip(rep1_bins, rep2_bins)]
     max_bin = max((s + r for s, r in zip(sat_bins, rep_bins)), default=0.0)
+    _, med_djc, _ = _weighted_quantiles([a["div_jc"] for a in atoms], [a["bp"] for a in atoms]) if atoms else (None, None, None)
     return {
         "chrom": chrom_id,
         "label": label,
         "unit": mass_unit,
+        "n_bins": n_div_bins,
+        "sat1_bins": [round(v, 4) for v in sat1_bins],
+        "sat2_bins": [round(v, 4) for v in sat2_bins],
+        "rep1_bins": [round(v, 4) for v in rep1_bins],
+        "rep2_bins": [round(v, 4) for v in rep2_bins],
         "sat_bins": [round(v, 4) for v in sat_bins],
         "rep_bins": [round(v, 4) for v in rep_bins],
         "max_bin": round(max_bin, 4),
         "young_pct": round((young_bp / total_bp * 100.0) if total_bp > 0 else 0.0, 1),
+        "median_djc": round(med_djc, 3) if med_djc is not None else 0.0,
+        "summary_bars": summary_bars or [],
     }
 
 
 def _build_onion_entry(rows_subset: list[dict], per_core_atoms: dict, chrom_id: str, label: str) -> dict:
-    sat_grad = []
-    rep_grad = []
-    for b in range(20):
-        u0, u1 = b / 20.0, (b + 1) / 20.0
-        sw, sd, rw, rd = 0.0, 0.0, 0.0, 0.0
-        for row in rows_subset:
-            key = (row["sample"], row["chrom"])
-            c0, c1 = _safe_int(row["start0"]), _safe_int(row["end0"])
-            span = max(1, c1 - c0)
-            p0, p1 = c0 + u0 * span, c0 + u1 * span
-            for a in per_core_atoms.get(key, []):
-                ov = max(0.0, min(p1, a["end0"]) - max(p0, a["start0"]))
-                if ov > 0:
-                    if a["channel"] == "SAT":
-                        sw += ov
-                        sd += ov * a["div_jc"]
-                    else:
-                        rw += ov
-                        rd += ov * a["div_jc"]
-        sat_grad.append(round(sd / sw, 4) if sw > 0 else None)
-        rep_grad.append(round(rd / rw, 4) if rw > 0 else None)
-    vals = [v for v in (*sat_grad, *rep_grad) if v is not None]
+    """2-Panel Spatial Divergence Gradient & Age-Band Composition (exact Manuscript plot.py _gradient_figure)."""
+    n_rel = 20
+    # Collect per-core mean dJC in each bin (for multi-core IQR) AND pooled atom dJC weights (for single-core IQR)
+    per_core_sat = []
+    per_core_rep = []
+    atom_sat_bins: list[list[tuple[float, float]]] = [[] for _ in range(n_rel)]
+    atom_rep_bins: list[list[tuple[float, float]]] = [[] for _ in range(n_rel)]
+    age_mass = np.zeros((2, 3, n_rel), dtype=np.float64)  # [channel(SAT=0,REP=1), age_band(0,1,2), bin]
+
+    for row in rows_subset:
+        key = (row["sample"], row["chrom"])
+        c0, c1 = _safe_int(row["start0"]), _safe_int(row["end0"])
+        span = max(1, c1 - c0)
+        edges = np.linspace(c0, c1, n_rel + 1)
+        c_sw = np.zeros(n_rel, dtype=np.float64)
+        c_sd = np.zeros(n_rel, dtype=np.float64)
+        c_rw = np.zeros(n_rel, dtype=np.float64)
+        c_rd = np.zeros(n_rel, dtype=np.float64)
+
+        for a in per_core_atoms.get(key, []):
+            first = max(0, int(np.searchsorted(edges, a["start0"], side="right")) - 1)
+            last = min(n_rel, int(np.searchsorted(edges, a["end0"], side="left")))
+            if first >= last:
+                continue
+            djc = a["div_jc"]
+            band = 0 if djc <= 0.03 else (1 if djc <= 0.08 else 2)
+            ch_idx = 0 if a["channel"] == "SAT" else 1
+            for b in range(first, last):
+                ov = float(min(a["end0"], edges[b + 1]) - max(a["start0"], edges[b]))
+                if ov <= 0:
+                    continue
+                age_mass[ch_idx, band, b] += ov
+                if ch_idx == 0:
+                    c_sw[b] += ov
+                    c_sd[b] += ov * djc
+                    atom_sat_bins[b].append((djc, ov))
+                else:
+                    c_rw[b] += ov
+                    c_rd[b] += ov * djc
+                    atom_rep_bins[b].append((djc, ov))
+
+        per_core_sat.append(np.where(c_sw > 0, c_sd / np.maximum(c_sw, 1.0), np.nan))
+        per_core_rep.append(np.where(c_rw > 0, c_rd / np.maximum(c_rw, 1.0), np.nan))
+
+    def build_series(core_arrs, atom_bins_list):
+        med, q25, q75 = [], [], []
+        mat = np.vstack(core_arrs) if core_arrs else np.empty((0, n_rel))
+        use_across_cores = len(core_arrs) >= 3
+        for b in range(n_rel):
+            if use_across_cores:
+                col = mat[:, b]
+                finite = col[np.isfinite(col)]
+                if finite.size:
+                    lo, md, hi = np.quantile(finite, [0.25, 0.50, 0.75])
+                    q25.append(round(float(lo), 4))
+                    med.append(round(float(md), 4))
+                    q75.append(round(float(hi), 4))
+                    continue
+            if atom_bins_list[b]:
+                vs, ws = zip(*atom_bins_list[b])
+                lo, md, hi = _weighted_quantiles(vs, ws)
+                q25.append(round(lo, 4) if lo is not None else None)
+                med.append(round(md, 4) if md is not None else None)
+                q75.append(round(hi, 4) if hi is not None else None)
+            else:
+                q25.append(None)
+                med.append(None)
+                q75.append(None)
+
+        # Center (middle 20%: bins 8..11) vs Edge (first 10% + last 10%: bins 0..1 + 18..19)
+        c_pairs = [x for b in range(8, 12) for x in atom_bins_list[b]]
+        e_pairs = [x for b in (0, 1, 18, 19) for x in atom_bins_list[b]]
+        stat_str = ""
+        if c_pairs and e_pairs:
+            _, c_val, _ = _weighted_quantiles([x[0] for x in c_pairs], [x[1] for x in c_pairs])
+            _, e_val, _ = _weighted_quantiles([x[0] for x in e_pairs], [x[1] for x in e_pairs])
+            if c_val is not None and e_val is not None:
+                delta = c_val - e_val
+                stat_str = f"center {c_val:.3f}  edge {e_val:.3f}  Δ {delta:+.3f}"
+        return med, q25, q75, stat_str
+
+    sat_med, sat_q25, sat_q75, sat_stat = build_series(per_core_sat, atom_sat_bins)
+    rep_med, rep_q25, rep_q75, rep_stat = build_series(per_core_rep, atom_rep_bins)
+
+    # Panel B: 20-bin divergence-band composition (Young <=0.03, Mid 0.03-0.08, Old >0.08) + SAT share (%)
+    tot_per_bin = age_mass.sum(axis=(0, 1))
+    young_pct, mid_pct, old_pct, sat_share = [], [], [], []
+    for b in range(n_rel):
+        t = tot_per_bin[b]
+        if t > 0:
+            young_pct.append(round(float(age_mass[:, 0, b].sum() / t * 100.0), 1))
+            mid_pct.append(round(float(age_mass[:, 1, b].sum() / t * 100.0), 1))
+            old_pct.append(round(float(age_mass[:, 2, b].sum() / t * 100.0), 1))
+            sat_share.append(round(float(age_mass[0, :, b].sum() / t * 100.0), 1))
+        else:
+            young_pct.append(0.0)
+            mid_pct.append(0.0)
+            old_pct.append(0.0)
+            sat_share.append(None)
+
+    vals = [v for v in (*sat_q75, *rep_q75, *sat_med, *rep_med) if v is not None]
     return {
         "chrom": chrom_id,
         "label": label,
-        "sat_grad": sat_grad,
-        "rep_grad": rep_grad,
+        "n_cores": len(rows_subset),
+        "sat_grad": sat_med,
+        "sat_q25": sat_q25,
+        "sat_q75": sat_q75,
+        "sat_stat": f"SAT · {sat_stat}" if sat_stat else "",
+        "rep_grad": rep_med,
+        "rep_q25": rep_q25,
+        "rep_q75": rep_q75,
+        "rep_stat": f"REP · {rep_stat}" if rep_stat else "",
+        "young_pct": young_pct,
+        "mid_pct": mid_pct,
+        "old_pct": old_pct,
+        "sat_share": sat_share,
         "max_djc": round(max(vals, default=0.08), 4),
     }
 
@@ -878,11 +1118,11 @@ def build_studio_payload(outdir: Path) -> dict:
         except OSError:
             pass
 
-    # Sequence-derived cache (real 28x28 self-similarity matrices + per-chromosome 1-bp monomer spectra)
-    seq_cache = _ensure_locus_sequence_cache(outdir, refine_rows, n_selfsim_bins=28)
+    # Sequence-derived cache (108x108 TF-IDF right-triangle matrices + 1-bp monomer spectra)
+    seq_cache = _ensure_locus_sequence_cache(outdir, refine_rows, n_selfsim_bins=108)
     cached_loci = seq_cache.get("loci", {})
 
-    # 2. Figure 1: Dual-Signal Whole-Chromosome Scan (all loci for chromosome switcher)
+    # 2. Figure 1: Dual-Signal Whole-Chromosome Scan (Manuscript Fig. 1B, C fine resolution)
     coarse_by_key = defaultdict(list)
     if (refine_dir / "coarse_window_profiles.tsv.gz").is_file():
         for p in read_tsv(refine_dir / "coarse_window_profiles.tsv.gz"):
@@ -898,8 +1138,8 @@ def build_studio_payload(outdir: Path) -> dict:
         prof_rows = coarse_by_key.get(target_key) or fine_by_key.get(target_key) or []
         disp_lbl = f"{r0['sample']}/{r0['chrom']}" if multi_sample else r0["chrom"]
         if prof_rows:
-            step = max(1, len(prof_rows) // 110)
-            sampled = prof_rows[::step][:120]
+            step = max(1, len(prof_rows) // 320)
+            sampled = prof_rows[::step][:340]
             xs = [0.5 * (_safe_float(p["start0"]) + _safe_float(p["end0"])) / 1e6 for p in sampled]
             raw_red = [_safe_float(p.get("redundancy"), 0.0) for p in sampled]
             act = [
@@ -939,16 +1179,18 @@ def build_studio_payload(outdir: Path) -> dict:
                     "div_jc": _safe_float(a["div_jc"]),
                     "channel": a.get("channel", "REP"),
                     "cluster": a.get("cluster", ""),
-                    "family": a.get("known_family", "") or a.get("cluster", ""),
+                    "family": (a.get("known_family") or "").strip(),
                 }
                 atoms.append(rec)
                 all_atoms.append(rec)
         per_core_atoms[key] = atoms
 
+    global_rank_map, global_legend = _rank_clusters(all_atoms)
+
     # Figure 3: 12-mer Monomer Periodicity Spectrum (All + per-chromosome switcher!)
     lib_lags, lib_dens, lib_dom, lib_dim = _compute_12mer_spacing_spectrum(lib_dir / "centatom_lib.fa")
     pooled_sp = seq_cache.get("pooled_spacing")
-    if pooled_sp and pooled_sp.get("dom_period", 0) > 0:
+    if pooled_sp and pooled_sp.get("lags"):
         lags, spec_density, dom_period, dimer_period = (
             pooled_sp["lags"], pooled_sp["density"], pooled_sp["dom_period"], pooled_sp["dimer_period"]
         )
@@ -982,7 +1224,7 @@ def build_studio_payload(outdir: Path) -> dict:
                 "dimer_period": loc_sp["dimer_period"],
             })
 
-    # Figure 4: Non-overlapping physical barcodes (lossless 240-bin compression + per-chromosome sub-cluster detail)
+    # Figure 4: Non-overlapping physical barcodes (340-column subfamily resolution + dual dJC strip)
     barcode_tracks = []
     barcode_detail_list = []
     max_core_bp = max(
@@ -996,10 +1238,21 @@ def build_studio_payload(outdir: Path) -> dict:
         c1 = _safe_int(row["end0"])
         span = max(1, c1 - c0)
         atoms_k = per_core_atoms.get(key, [])
-        segs_scaled = _compress_barcode_segments(atoms_k, c0, c1, max_core_bp, c0, n_bins=240)
-        segs_unit = _compress_barcode_segments(atoms_k, c0, c1, span, c0, n_bins=240)
+        segs_scaled = _compress_barcode_segments(atoms_k, c0, c1, max_core_bp, c0, n_bins=340, rank_map=global_rank_map)
+        segs_unit = _compress_barcode_segments(atoms_k, c0, c1, span, c0, n_bins=340, rank_map=global_rank_map)
         sat_pct = round(_safe_float(row.get("sat_fraction"), 0.0) * 100.0, 1)
         rep_pct = round(_safe_float(row.get("rep_fraction"), 0.0) * 100.0, 1)
+        rep_kb = int(round(sum(a["bp"] for a in atoms_k if a["channel"] != "SAT") / 1000.0))
+
+        # Miniature 14-bin dJC spark-histogram for Figure 7 Panel C (Manuscript Fig. 4C / 5C)
+        spark_sat = [0.0] * 14
+        spark_rep = [0.0] * 14
+        for a in atoms_k:
+            bi = min(13, max(0, int(a["div_jc"] / 0.01)))
+            if a["channel"] == "SAT":
+                spark_sat[bi] += a["bp"] / 1e6
+            else:
+                spark_rep[bi] += a["bp"] / 1e6
 
         if len(barcode_tracks) < 16:
             barcode_tracks.append({
@@ -1008,10 +1261,14 @@ def build_studio_payload(outdir: Path) -> dict:
                 "span_frac": round(span / max_core_bp, 4),
                 "core_mb": round(span / 1e6, 3),
                 "sat_pct": sat_pct,
+                "rep_kb": rep_kb,
                 "segments": segs_scaled,
+                "unit_segments": segs_unit,
+                "spark_sat": [round(v, 4) for v in spark_sat],
+                "spark_rep": [round(v, 4) for v in spark_rep],
             })
 
-        # Top 4 repeat clusters on this chromosome for zoomed single-chromosome detail mode
+        # Top 4 repeat clusters + 96-bin dJC strip for zoomed single-chromosome detail view
         cls_bp = Counter()
         cls_ch = {}
         for a in atoms_k:
@@ -1021,14 +1278,28 @@ def build_studio_payload(outdir: Path) -> dict:
         sub_tracks = []
         for c_name, bp_val in cls_bp.most_common(4):
             sub_atoms = [a for a in atoms_k if (a["cluster"] or a["channel"]) == c_name]
-            sub_segs = _compress_barcode_segments(sub_atoms, c0, c1, span, c0, n_bins=200)
+            sub_segs = _compress_barcode_segments(sub_atoms, c0, c1, span, c0, n_bins=260, rank_map=global_rank_map)
             sub_tracks.append({
                 "name": c_name,
+                "slot": global_rank_map.get(c_name, 0 if cls_ch[c_name] == "SAT" else 3),
                 "channel": cls_ch[c_name],
                 "pct": round(bp_val / span * 100.0, 1),
                 "mb": round(bp_val / 1e6, 3),
                 "segments": sub_segs,
             })
+
+        djc_strip = []
+        edges96 = np.linspace(c0, c1, 97)
+        for b in range(96):
+            p0, p1 = edges96[b], edges96[b + 1]
+            ws, ds = 0.0, 0.0
+            for a in atoms_k:
+                ov = max(0.0, min(p1, a["end0"]) - max(p0, a["start0"]))
+                if ov > 0:
+                    ws += ov
+                    ds += ov * a["div_jc"]
+            djc_strip.append(round(ds / ws, 4) if ws > 0 else None)
+
         barcode_detail_list.append({
             "chrom": disp_lbl,
             "label": f"{row['sample']} {row['chrom']}",
@@ -1037,11 +1308,13 @@ def build_studio_payload(outdir: Path) -> dict:
             "core_mb": round(span / 1e6, 3),
             "sat_pct": sat_pct,
             "rep_pct": rep_pct,
+            "rep_kb": rep_kb,
             "segments": segs_unit,
+            "djc_strip": djc_strip,
             "sub_tracks": sub_tracks,
         })
 
-    # Figure 2: Single-Chromosome Centromere Portrait (real 28x28 self-similarity + specificity + barcode + dJC)
+    # Figure 2: Single-Locus Portrait (Manuscript Fig. 1D-G with 108x108 Right-Triangle Heatmap!)
     locus_portrait_list = []
     portrait_rows = atom_summary[:24] if atom_summary else refine_rows[:24]
     for r0 in portrait_rows:
@@ -1054,52 +1327,81 @@ def build_studio_payload(outdir: Path) -> dict:
         core_span = max(1, c1 - c0)
 
         loc_cache = cached_loci.get(k_str, {})
-        w0 = _safe_int(loc_cache.get("win_start0"), max(0, c0 - int(0.25 * core_span)))
-        w1 = _safe_int(loc_cache.get("win_end0"), c1 + int(0.25 * core_span))
+        w0 = _safe_int(loc_cache.get("win_start0"), max(0, c0 - int(0.30 * core_span)))
+        w1 = _safe_int(loc_cache.get("win_end0"), c1 + int(0.30 * core_span))
         if w1 <= w0:
             w0, w1 = c0, c1
         win_span = max(1, w1 - w0)
         core_u0 = round(max(0.0, (c0 - w0) / win_span), 4)
         core_u1 = round(min(1.0, (c1 - w0) / win_span), 4)
 
-        # Fine specificity score profile across [w0, w1]
+        # Panel B (Fig. 1E): Fine raw score + 3-segment changepoint step fit across [w0, w1]
         prof = [
             p for p in (fine_by_key.get(k0) or coarse_by_key.get(k0) or [])
             if _safe_int(p["end0"]) >= w0 and _safe_int(p["start0"]) <= w1
         ]
         score_pts = []
+        fit_pts = []
+        sc_min, sc_max = 0.0, 1.0
         if prof:
-            st_p = max(1, len(prof) // 80)
-            sub_p = prof[::st_p][:90]
+            st_p = max(1, len(prof) // 180)
+            sub_p = prof[::st_p][:200]
             raw_sc = [
-                max(0.0, _safe_float(p.get("active_score") or p.get("score") or p.get("smoothed_score"), 0.0))
+                _safe_float(p.get("active_score") or p.get("score") or p.get("redundancy"), 0.0)
                 for p in sub_p
             ]
-            max_sc = max(max(raw_sc, default=1.0), 1e-6)
-            for p, sv in zip(sub_p, raw_sc):
+            fit_sc = [
+                _safe_float(p.get("segment_mean") or p.get("smoothed_score") or p.get("active_score") or p.get("score"), 0.0)
+                for p in sub_p
+            ]
+            all_sc = raw_sc + fit_sc
+            sc_min = float(min(all_sc, default=0.0))
+            sc_max = float(max(all_sc, default=1.0))
+            rng_sc = max(sc_max - sc_min, 1e-6)
+            for p, rv, fv in zip(sub_p, raw_sc, fit_sc):
                 mid_bp = 0.5 * (_safe_float(p["start0"]) + _safe_float(p["end0"]))
                 u = min(1.0, max(0.0, (mid_bp - w0) / win_span))
-                score_pts.append([round(u, 4), round(sv / max_sc, 4)])
+                score_pts.append([round(u, 4), round((rv - sc_min) / rng_sc, 4)])
+                fit_pts.append([round(u, 4), round((fv - sc_min) / rng_sc, 4)])
 
-        # Full-span repeat barcode mapped onto [w0, w1]
+        # Panel C (Fig. 1F): Zoomed 360-column subfamily repeat barcode across [c0, c1]
         atoms_k = per_core_atoms.get(k0, [])
-        win_segs = _compress_barcode_segments(atoms_k, c0, c1, win_span, w0, n_bins=240)
+        loc_rank_map, loc_legend = _rank_clusters(atoms_k)
+        core_segs = _compress_barcode_segments(atoms_k, c0, c1, core_span, c0, n_bins=360, rank_map=loc_rank_map)
 
-        # Local sequence divergence (dJC) across 24 bins inside [c0, c1]
-        nb = 24
-        bin_djc = []
-        for b in range(nb):
-            b0 = c0 + (b / nb) * core_span
-            b1 = c0 + ((b + 1) / nb) * core_span
-            w_sum, d_sum = 0.0, 0.0
-            for a in atoms_k:
-                ov = max(0.0, min(b1, a["end0"]) - max(b0, a["start0"]))
-                if ov > 0:
-                    w_sum += ov
-                    d_sum += ov * a["div_jc"]
-            bin_djc.append(round(d_sum / w_sum, 4) if w_sum > 0 else None)
+        # Panel D (Fig. 1G): Individual repeat atom scatter + running weighted median & [25%, 75%] IQR ribbon
+        atom_dots = []
+        if atoms_k:
+            stride = max(1, len(atoms_k) // 320)
+            for a in atoms_k[::stride][:340]:
+                mid_u = min(1.0, max(0.0, (0.5 * (a["start0"] + a["end0"]) - c0) / core_span))
+                djc_c = min(0.14, max(0.0, a["div_jc"]))
+                rad = round(min(4.0, max(1.3, np.sqrt(max(a["bp"], 150) / 800.0))), 2)
+                cls = a["cluster"] or a["channel"]
+                slot = loc_rank_map.get(cls, 0 if a["channel"] == "SAT" else 3)
+                atom_dots.append([round(mid_u, 4), round(djc_c, 4), rad, slot])
 
-        valid_djc = [v for v in bin_djc if v is not None]
+        n_grid = 48
+        djc_grid = []
+        if atoms_k:
+            mids_u = np.array([(0.5 * (a["start0"] + a["end0"]) - c0) / core_span for a in atoms_k], dtype=np.float64)
+            djcs_v = np.array([min(0.14, max(0.0, a["div_jc"])) for a in atoms_k], dtype=np.float64)
+            bps_w = np.array([max(1.0, float(a["bp"])) for a in atoms_k], dtype=np.float64)
+            half_win = 0.045
+            for gi in range(n_grid):
+                gu = (gi + 0.5) / n_grid
+                msk = np.abs(mids_u - gu) <= half_win
+                if msk.sum() < 3:
+                    msk = np.abs(mids_u - gu) <= 0.09
+                if msk.any():
+                    lo, md, hi = _weighted_quantiles(djcs_v[msk], bps_w[msk])
+                    if md is not None:
+                        djc_grid.append([round(gu, 4), round(md, 4), round(lo, 4), round(hi, 4)])
+
+        max_d_val = max(
+            [pt[3] for pt in djc_grid] + [d[1] for d in atom_dots] + [0.08],
+        )
+
         locus_portrait_list.append({
             "key": k_str,
             "chrom": disp_lbl,
@@ -1113,26 +1415,59 @@ def build_studio_payload(outdir: Path) -> dict:
             "core_u1": core_u1,
             "mode": ref_r.get("selected_mode", "auto"),
             "snr": round(_safe_float(ref_r.get("snr"), 0.0), 2),
-            "selfsim_n": loc_cache.get("n_bins", 28),
-            "selfsim_tri": loc_cache.get("selfsim_tri", []),
+            "selfsim_n": loc_cache.get("n_bins", 108),
+            "selfsim_vmax": loc_cache.get("selfsim_vmax", 0.28),
+            "selfsim_spans": loc_cache.get("selfsim_spans", []),
             "score_pts": score_pts,
-            "segments": win_segs,
-            "bin_djc": bin_djc,
-            "max_djc": round(max(valid_djc, default=0.08), 4),
+            "fit_pts": fit_pts,
+            "score_min": round(sc_min, 2),
+            "score_max": round(sc_max, 2),
+            "segments": core_segs,
+            "legend": loc_legend,
+            "atom_dots": atom_dots,
+            "djc_grid": djc_grid,
+            "max_djc": round(min(0.14, max(0.06, max_d_val)), 3),
         })
     locus_portrait = locus_portrait_list[0] if locus_portrait_list else None
 
-    # Figure 5: Unnormalized Physical Divergence Spectrum (All + per-chromosome switcher!)
-    div_hist_all = _build_div_hist_entry(all_atoms, "ALL", "All Chromosomes")
+    # Figure 5: Unnormalized 28-bin Physical Divergence Landscape + Panel B Summary (Manuscript plot.py fig1)
+    summary_bars_all = []
+    for row in atom_summary[:16]:
+        key = (row["sample"], row["chrom"])
+        disp_lbl = f"{row['sample']}/{row['chrom']}" if multi_sample else row["chrom"]
+        ats = per_core_atoms.get(key, [])
+        t_bp = sum(a["bp"] for a in ats)
+        y_bp = sum(a["bp"] for a in ats if a["div_jc"] <= 0.03)
+        _, m_d, _ = _weighted_quantiles([a["div_jc"] for a in ats], [a["bp"] for a in ats]) if ats else (None, 0.0, None)
+        cls_cnt = Counter()
+        for a in ats:
+            cls_cnt[a["cluster"] or a["channel"]] += a["bp"]
+        dom_c = cls_cnt.most_common(1)[0][0] if cls_cnt else "—"
+        summary_bars_all.append({
+            "chrom": disp_lbl,
+            "young_pct": round((y_bp / t_bp * 100.0) if t_bp > 0 else 0.0, 1),
+            "median_djc": round(m_d or 0.0, 3),
+            "dom_cluster": dom_c,
+        })
+
+    div_hist_all = _build_div_hist_entry(all_atoms, "ALL", "All Chromosomes", rank_map=global_rank_map, summary_bars=summary_bars_all)
     div_hist_list = []
     if len(atom_summary) > 1:
         div_hist_list.append(div_hist_all)
     for row in atom_summary[:24]:
         key = (row["sample"], row["chrom"])
         disp_lbl = f"{row['sample']}/{row['chrom']}" if multi_sample else row["chrom"]
-        div_hist_list.append(_build_div_hist_entry(per_core_atoms.get(key, []), disp_lbl, f"{row['sample']} {row['chrom']}"))
+        div_hist_list.append(
+            _build_div_hist_entry(
+                per_core_atoms.get(key, []),
+                disp_lbl,
+                f"{row['sample']} {row['chrom']}",
+                rank_map=global_rank_map,
+                summary_bars=summary_bars_all,
+            )
+        )
 
-    # Figure 6: 2D Center-to-Edge Spatial Divergence Gradient (All + per-chromosome switcher!)
+    # Figure 6: 2-Panel Center-to-Edge Spatial Divergence Gradient & Composition (Manuscript plot.py fig5)
     onion_all = _build_onion_entry(atom_summary, per_core_atoms, "ALL", "All Chromosomes")
     onion_2d_list = []
     if len(atom_summary) > 1:
@@ -1147,9 +1482,8 @@ def build_studio_payload(outdir: Path) -> dict:
     ordered_keys = [(r["sample"], r["chrom"]) for r in atom_summary]
     synteny_ribbons = _compute_core_synteny_links(outdir / "core_manifest.tsv", ordered_keys)
 
-    # Group homologous chromosomes in Cross-Species mode so users can switch Chr1, Chr2, ...
     synteny_groups = []
-    by_homolog: dict[str, list[dict]] = defaultdict(list)
+    by_homolog: dict[str, list[tuple[dict, dict]]] = defaultdict(list)
     for tr_row, bc_tr in zip(atom_summary[:24], barcode_tracks):
         by_homolog[tr_row["chrom"]].append((tr_row, bc_tr))
     if multi_sample and len(by_homolog) > 1:
@@ -1158,14 +1492,17 @@ def build_studio_payload(outdir: Path) -> dict:
                 h_keys = [(r["sample"], r["chrom"]) for r, _ in pairs_list[:8]]
                 h_tracks = []
                 h_max_bp = max((_safe_int(r["end0"]) - _safe_int(r["start0"]) for r, _ in pairs_list[:8]), default=1)
-                for r, _ in pairs_list[:8]:
+                for r, bc_orig in pairs_list[:8]:
                     c0, c1 = _safe_int(r["start0"]), _safe_int(r["end0"])
+                    ats_h = per_core_atoms.get((r["sample"], r["chrom"]), [])
                     h_tracks.append({
                         "chrom": ch_name,
                         "label": r["sample"],
                         "span_frac": round(max(1, c1 - c0) / h_max_bp, 4),
                         "core_mb": round(max(1, c1 - c0) / 1e6, 3),
-                        "segments": _compress_barcode_segments(per_core_atoms.get((r["sample"], r["chrom"]), []), c0, c1, h_max_bp, c0, n_bins=180),
+                        "unit_segments": _compress_barcode_segments(ats_h, c0, c1, max(1, c1 - c0), c0, n_bins=260, rank_map=global_rank_map),
+                        "spark_sat": bc_orig.get("spark_sat", []),
+                        "spark_rep": bc_orig.get("spark_rep", []),
                     })
                 synteny_groups.append({
                     "chrom": ch_name,
@@ -1180,7 +1517,6 @@ def build_studio_payload(outdir: Path) -> dict:
     if (comp_dir / "turnover_by_sample.tsv").is_file():
         for tr in read_tsv(comp_dir / "turnover_by_sample.tsv"):
             lbl = f"{tr['sample']}/{tr['chrom']}" if (multi_sample and len(by_homolog) > 1) else (tr["sample"] if multi_sample else tr["chrom"])
-            # Read exact compare.py TURNOVER_FIELDS: Destruction_Mb (lost), Creation_Mb (gained), Transported_Mb (conserved)
             lost_mb = _safe_float(tr.get("Destruction_Mb", tr.get("Unmatched_Source_Mb")), 0.0)
             gained_mb = _safe_float(tr.get("Creation_Mb", tr.get("Unmatched_Target_Mb")), 0.0)
             matched_mb = _safe_float(tr.get("Transported_Mb", tr.get("Matched_Mb")), 0.0)
@@ -1192,6 +1528,7 @@ def build_studio_payload(outdir: Path) -> dict:
                 "lost": round(lost_mb * scale, 3),
                 "gained": round(gained_mb * scale, 3),
                 "matched": round(matched_mb * scale, 3),
+                "net": round((gained_mb - lost_mb) * scale, 3),
             }
             if len(turnover_rows) < 12:
                 turnover_rows.append(rec_tv)
@@ -1201,7 +1538,7 @@ def build_studio_payload(outdir: Path) -> dict:
     corr_r = None
     if (comp_dir / "mantel_pairs.tsv").is_file():
         mpairs = read_tsv(comp_dir / "mantel_pairs.tsv")
-        for mp in mpairs[:50]:
+        for mp in mpairs[:60]:
             pair_dots.append({
                 "chrom": mp.get("chrom", ""),
                 "x": round(_safe_float(mp.get("gene_distance"), 0.0), 4),
@@ -1215,7 +1552,7 @@ def build_studio_payload(outdir: Path) -> dict:
         pws = read_tsv(comp_dir / "pairwise_distances.tsv")
         xs = [_safe_float(p.get("div_hist_abs_l1"), 0.0) for p in pws]
         ys = [_safe_float(p.get("within_cluster_tv_partial_abs"), 0.0) for p in pws]
-        for p, x, y in zip(pws[:50], xs[:50], ys[:50]):
+        for p, x, y in zip(pws[:60], xs[:60], ys[:60]):
             pair_dots.append({
                 "chrom": p.get("chrom_a", "") if p.get("chrom_a") == p.get("chrom_b") else "",
                 "x": round(x, 4),
@@ -1249,6 +1586,7 @@ def build_studio_payload(outdir: Path) -> dict:
         "n_samples": len(unique_samples),
         "mass_unit": mass_unit,
         "max_core_mb": round(max_core_bp / 1e6, 3),
+        "global_legend": global_legend,
         "table_rows": table_rows,
         "dual_scan": dual_scan,
         "dual_scan_list": dual_scan_list,

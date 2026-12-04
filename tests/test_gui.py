@@ -202,9 +202,13 @@ def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
     assert p2["n_samples"] == 1
     assert [d["chrom"] for d in p2["dual_scan_list"]] == ["Chr1", "Chr2"]
     assert [d["chrom"] for d in p2["locus_portrait_list"]] == ["Chr1", "Chr2"]
-    assert len(p2["locus_portrait_list"][0]["selfsim_tri"]) == 28 * 29 // 2
+    assert p2["locus_portrait_list"][0]["selfsim_n"] == 108
+    assert len(p2["locus_portrait_list"][0]["selfsim_spans"]) > 0
     assert [d["chrom"] for d in p2["spacing_list"]] == ["ALL", "Chr1", "Chr2"]
     assert [d["chrom"] for d in p2["barcode_detail_list"]] == ["Chr1", "Chr2"]
     assert p2["barcode_detail_list"][0]["segments"][-1]["u1"] > 0.90
     assert [d["chrom"] for d in p2["div_hist_list"]] == ["ALL", "Chr1", "Chr2"]
+    assert p2["div_hist"]["n_bins"] == 28
     assert [d["chrom"] for d in p2["onion_2d_list"]] == ["ALL", "Chr1", "Chr2"]
+    assert len(p2["onion_2d_list"][1]["sat_q25"]) == 20
+    assert len(p2["onion_2d_list"][1]["young_pct"]) == 20
