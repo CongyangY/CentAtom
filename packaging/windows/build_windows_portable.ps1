@@ -9,23 +9,45 @@ $DistDir   = Join-Path $RepoRoot "dist"
 New-Item -ItemType Directory -Force -Path $VendorBin | Out-Null
 New-Item -ItemType Directory -Force -Path $PkgBin | Out-Null
 
-# 1. Fetch official Windows x64 minimap2 binary if not already cached
+# 1. Build standalone static Windows x64 minimap2.exe (v2.31) from official release source if not cached
 $Mm2Exe = Join-Path $VendorBin "minimap2.exe"
 if (-not (Test-Path $Mm2Exe)) {
-    $Mm2Ver = "2.28"
-    $Mm2Url = "https://github.com/lh3/minimap2/releases/download/v$Mm2Ver/minimap2-$Mm2Ver`_x64-win.zip"
-    $ZipTmp = Join-Path $env:TEMP "minimap2_win64.zip"
-    $ExtTmp = Join-Path $env:TEMP "minimap2_win64_extract"
-    Write-Host "[1/5] Downloading official minimap2 v$Mm2Ver (x64-win)..."
-    Invoke-WebRequest -Uri $Mm2Url -OutFile $ZipTmp
+    $Mm2Ver = "2.31"
+    $Mm2Url = "https://github.com/lh3/minimap2/releases/download/v$Mm2Ver/minimap2-$Mm2Ver.tar.bz2"
+    $TarTmp = Join-Path $env:TEMP "minimap2-$Mm2Ver.tar.bz2"
+    $ExtTmp = Join-Path $env:TEMP "minimap2_src_$Mm2Ver"
+    Write-Host "[1/5] Downloading official minimap2 v$Mm2Ver source and compiling static minimap2.exe..."
+    Invoke-WebRequest -Uri $Mm2Url -OutFile $TarTmp
     if (Test-Path $ExtTmp) { Remove-Item -Recurse -Force $ExtTmp }
-    Expand-Archive -Path $ZipTmp -DestinationPath $ExtTmp -Force
-    $FoundExe = Get-ChildItem -Path $ExtTmp -Recurse -Filter "minimap2.exe" | Select-Object -First 1
-    if (-not $FoundExe) { throw "minimap2.exe not found in downloaded archive!" }
-    Copy-Item $FoundExe.FullName -Destination $Mm2Exe -Force
-    $FoundLic = Get-ChildItem -Path $ExtTmp -Recurse -Filter "LICENSE*" | Select-Object -First 1
-    if ($FoundLic) {
-        Copy-Item $FoundLic.FullName -Destination (Join-Path $VendorBin "LICENSE.minimap2.txt") -Force
+    New-Item -ItemType Directory -Force -Path $ExtTmp | Out-Null
+    tar -xjf $TarTmp -C $ExtTmp
+
+    $SrcDir = Join-Path $ExtTmp "minimap2-$Mm2Ver"
+    $MingwBin = "C:\msys64\mingw64\bin"
+    if (-not (Test-Path (Join-Path $MingwBin "gcc.exe"))) {
+        & "C:\msys64\usr\bin\pacman.exe" -Sy --noconfirm mingw-w64-x86_64-gcc mingw-w64-x86_64-zlib make
+    }
+    $OldPath = $env:PATH
+    $env:PATH = "$MingwBin;C:\msys64\usr\bin;$env:PATH"
+    Push-Location $SrcDir
+    try {
+        $MakeCmd = if (Get-Command mingw32-make -ErrorAction SilentlyContinue) { "mingw32-make" } else { "make" }
+        & $MakeCmd CC=gcc CFLAGS="-g -Wall -O2 -Wc++-compat -static" LIBS="-static -lm -lz -lpthread" minimap2.exe
+        if (-not (Test-Path (Join-Path $SrcDir "minimap2.exe"))) {
+            # Fallback target name 'minimap2' on MSYS make
+            & $MakeCmd CC=gcc CFLAGS="-g -Wall -O2 -Wc++-compat -static" LIBS="-static -lm -lz -lpthread"
+        }
+    }
+    finally {
+        Pop-Location
+        $env:PATH = $OldPath
+    }
+
+    $BuiltExe = Get-ChildItem -Path $SrcDir -Filter "minimap2*.exe" | Select-Object -First 1
+    if (-not $BuiltExe) { throw "Failed to compile static minimap2.exe!" }
+    Copy-Item $BuiltExe.FullName -Destination $Mm2Exe -Force
+    if (Test-Path (Join-Path $SrcDir "LICENSE.txt")) {
+        Copy-Item (Join-Path $SrcDir "LICENSE.txt") -Destination (Join-Path $VendorBin "LICENSE.minimap2.txt") -Force
     }
 }
 Copy-Item $Mm2Exe -Destination (Join-Path $PkgBin "minimap2.exe") -Force
