@@ -1,4 +1,4 @@
-"""Zero-dependency local HTTP + native OS dialog server for CentAtom Desktop Studio."""
+"""Zero-dependency local HTTP + native topmost OS dialog server for CentAtom Desktop Studio."""
 
 from __future__ import annotations
 
@@ -9,10 +9,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -37,21 +39,40 @@ from .plots_svg import build_studio_payload, render_svg_to_format, write_summary
 FASTA_EXT_RE = re.compile(r"\.(fa|fasta|fna|fas)(\.gz)?$", re.IGNORECASE)
 
 
-# ================= LIGHTWEIGHT CROSS-PLATFORM CPU & RAM MONITOR =================
+def _ensure_safe_stdio():
+    """Redirect None stdout/stderr in windowless (console=False) Windows executables to a UTF-8 log file."""
+    if sys.stdout is None or sys.stderr is None:
+        log_path = Path(tempfile.gettempdir()) / "CentAtom_Desktop.log"
+        handle = open(log_path, "a", encoding="utf-8", errors="replace", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = handle
+        if sys.stderr is None:
+            sys.stderr = handle
+
+
+def _clean_path_str(raw: str) -> str:
+    """Strip whitespace and surrounding quotes (e.g. from Windows 'Copy as path')."""
+    return str(raw or "").strip().strip('"').strip("'").strip()
+
+
+# ================= 64-BIT SAFE CROSS-PLATFORM CPU & RAM MONITOR =================
 class _SystemMonitor:
-    """Samples real host CPU utilization (%) and process/system RAM (GB) without requiring psutil."""
+    """Samples real host CPU utilization (%) and process RAM (GB) safely on 64-bit Windows/macOS/Linux."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._prev_win_times = None
         self._psutil = None
+        self._psutil_proc = None
         try:
             import psutil  # type: ignore
 
             self._psutil = psutil
+            self._psutil_proc = psutil.Process(os.getpid())
             psutil.cpu_percent(interval=None)
         except Exception:
             self._psutil = None
+            self._psutil_proc = None
 
     def sample(self) -> tuple[float, float]:
         with self._lock:
@@ -67,15 +88,19 @@ class _SystemMonitor:
                 pass
         if os.name == "nt":
             try:
+                from ctypes import wintypes
+
                 class FILETIME(ctypes.Structure):
-                    _fields_ = [("dwLowDateTime", ctypes.c_uint32), ("dwHighDateTime", ctypes.c_uint32)]
+                    _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+                GetSystemTimes = ctypes.windll.kernel32.GetSystemTimes
+                GetSystemTimes.argtypes = [ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME)]
+                GetSystemTimes.restype = wintypes.BOOL
 
                 idle, kernel, user = FILETIME(), FILETIME(), FILETIME()
-                if ctypes.windll.kernel32.GetSystemTimes(
-                    ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)
-                ):
+                if GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
                     def to_u64(ft):
-                        return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+                        return (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
 
                     cur = (to_u64(idle), to_u64(kernel), to_u64(user))
                     prev = self._prev_win_times
@@ -96,16 +121,15 @@ class _SystemMonitor:
         return 0.0
 
     def _sample_ram_gb(self) -> float:
-        if self._psutil is not None:
+        if self._psutil_proc is not None:
             try:
-                proc = self._psutil.Process(os.getpid())
-                rss = proc.memory_info().rss
-                for child in proc.children(recursive=True):
+                rss = self._psutil_proc.memory_info().rss
+                for child in self._psutil_proc.children(recursive=True):
                     try:
                         rss += child.memory_info().rss
                     except Exception:
                         pass
-                return rss / (1024 ** 3)
+                return max(0.05, rss / (1024 ** 3))
             except Exception:
                 pass
         if sys.platform != "win32":
@@ -113,17 +137,18 @@ class _SystemMonitor:
                 import resource
 
                 ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-                # macOS reports bytes; Linux reports kilobytes
                 scale = (1024 ** 3) if sys.platform == "darwin" else (1024 ** 2)
                 return max(0.05, ru / scale)
             except Exception:
                 pass
         else:
             try:
+                from ctypes import wintypes
+
                 class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
                     _fields_ = [
-                        ("cb", ctypes.c_uint32),
-                        ("PageFaultCount", ctypes.c_uint32),
+                        ("cb", wintypes.DWORD),
+                        ("PageFaultCount", wintypes.DWORD),
                         ("PeakWorkingSetSize", ctypes.c_size_t),
                         ("WorkingSetSize", ctypes.c_size_t),
                         ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
@@ -134,17 +159,24 @@ class _SystemMonitor:
                         ("PeakPagefileUsage", ctypes.c_size_t),
                     ]
 
+                GetCurrentProcess = ctypes.windll.kernel32.GetCurrentProcess
+                GetCurrentProcess.argtypes = []
+                GetCurrentProcess.restype = wintypes.HANDLE
+
+                GetProcessMemoryInfo = ctypes.windll.psapi.GetProcessMemoryInfo
+                GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), wintypes.DWORD]
+                GetProcessMemoryInfo.restype = wintypes.BOOL
+
                 pmc = PROCESS_MEMORY_COUNTERS()
                 pmc.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
-                handle = ctypes.windll.kernel32.GetCurrentProcess()
-                if ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(pmc), pmc.cb):
+                if GetProcessMemoryInfo(GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
                     return max(0.05, pmc.WorkingSetSize / (1024 ** 3))
             except Exception:
                 pass
         return 0.25
 
 
-# ================= NATIVE OS FILE & FOLDER PICKERS =================
+# ================= TOPMOST NATIVE OS FILE & FOLDER DIALOGS (NO POWERSHELL!) =================
 def _scan_folder_fastas(folder: Path) -> list[str]:
     if not folder.is_dir():
         return []
@@ -164,6 +196,8 @@ def _scan_folder_fastas(folder: Path) -> list[str]:
 def _file_info_list(paths: list[str]) -> list[dict]:
     items = []
     for p in paths:
+        if not p:
+            continue
         fp = Path(p)
         if fp.is_file():
             sz = fp.stat().st_size
@@ -177,13 +211,254 @@ def _file_info_list(paths: list[str]) -> list[dict]:
     return items
 
 
-def open_native_dialog(dialog_mode: str, initial_dir: str | None = None) -> dict:
-    """Open native Windows Explorer / macOS Finder / Tk file or folder dialog."""
-    start_dir = str(Path(initial_dir).expanduser()) if initial_dir and Path(initial_dir).exists() else str(Path.home())
+def _win32_force_foreground(hwnd: int):
+    """Force a local dialog owner HWND above the active browser window on Windows 10/11."""
+    if os.name != "nt" or not hwnd:
+        return
+    try:
+        from ctypes import wintypes
 
-    # 1. macOS native Cocoa Finder dialog via osascript
-    if sys.platform == "darwin":
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+        user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        user32.AttachThreadInput.restype = wintypes.BOOL
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT
+        ]
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.BringWindowToTop.argtypes = [wintypes.HWND]
+
+        fg_hwnd = user32.GetForegroundWindow()
+        fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+        cur_tid = kernel32.GetCurrentThreadId()
+        attached = False
+        if fg_tid and cur_tid and fg_tid != cur_tid:
+            attached = bool(user32.AttachThreadInput(fg_tid, cur_tid, True))
         try:
+            HWND_TOPMOST = wintypes.HWND(-1)
+            SWP_NOMOVE = 0x0002
+            SWP_NOSIZE = 0x0001
+            SWP_SHOWWINDOW = 0x0040
+            user32.SetWindowPos(wintypes.HWND(hwnd), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+            user32.SetForegroundWindow(wintypes.HWND(hwnd))
+            user32.BringWindowToTop(wintypes.HWND(hwnd))
+        finally:
+            if attached:
+                user32.AttachThreadInput(fg_tid, cur_tid, False)
+    except Exception:
+        pass
+
+
+def _win32_ctypes_fallback_dialog(dialog_mode: str, start_dir: str) -> dict:
+    """Direct Win32 comdlg32.dll / shell32.dll UTF-16 fallback if Tkinter is absent."""
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    ole32 = ctypes.windll.ole32
+    comdlg32 = ctypes.windll.comdlg32
+    shell32 = ctypes.windll.shell32
+
+    ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    owner_hwnd = user32.GetForegroundWindow()
+
+    if dialog_mode in ("single_file", "multi_files"):
+        class OPENFILENAMEW(ctypes.Structure):
+            _fields_ = [
+                ("lStructSize", wintypes.DWORD),
+                ("hwndOwner", wintypes.HWND),
+                ("hInstance", wintypes.HINSTANCE),
+                ("lpstrFilter", wintypes.LPCWSTR),
+                ("lpstrCustomFilter", wintypes.LPWSTR),
+                ("nMaxCustFilter", wintypes.DWORD),
+                ("nFilterIndex", wintypes.DWORD),
+                ("lpstrFile", ctypes.c_void_p),
+                ("nMaxFile", wintypes.DWORD),
+                ("lpstrFileTitle", wintypes.LPWSTR),
+                ("nMaxFileTitle", wintypes.DWORD),
+                ("lpstrInitialDir", wintypes.LPCWSTR),
+                ("lpstrTitle", wintypes.LPCWSTR),
+                ("Flags", wintypes.DWORD),
+                ("nFileOffset", wintypes.WORD),
+                ("nFileExtension", wintypes.WORD),
+                ("lpstrDefExt", wintypes.LPCWSTR),
+                ("lCustData", wintypes.LPARAM),
+                ("lpfnHook", ctypes.c_void_p),
+                ("lpTemplateName", wintypes.LPCWSTR),
+                ("pvReserved", ctypes.c_void_p),
+                ("dwReserved", wintypes.DWORD),
+                ("FlagsEx", wintypes.DWORD),
+            ]
+
+        GetOpenFileNameW = comdlg32.GetOpenFileNameW
+        GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
+        GetOpenFileNameW.restype = wintypes.BOOL
+
+        buf_len = 65536
+        file_buf = ctypes.create_unicode_buffer(buf_len)
+        flt = "FASTA Assemblies (*.fa;*.fasta;*.fna;*.fas;*.gz)\0*.fa;*.fasta;*.fna;*.fas;*.gz\0All Files (*.*)\0*.*\0\0"
+        OFN_EXPLORER = 0x00080000
+        OFN_FILEMUSTEXIST = 0x00001000
+        OFN_PATHMUSTEXIST = 0x00000800
+        OFN_NOCHANGEDIR = 0x00000008
+        OFN_ALLOWMULTISELECT = 0x00000200
+        flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
+        if dialog_mode == "multi_files":
+            flags |= OFN_ALLOWMULTISELECT
+
+        ofn = OPENFILENAMEW()
+        ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+        ofn.hwndOwner = owner_hwnd
+        ofn.lpstrFilter = flt
+        ofn.nFilterIndex = 1
+        ofn.lpstrFile = ctypes.cast(file_buf, ctypes.c_void_p)
+        ofn.nMaxFile = buf_len
+        ofn.lpstrInitialDir = start_dir
+        ofn.lpstrTitle = "Select Genome FASTA File(s)"
+        ofn.Flags = flags
+
+        if not GetOpenFileNameW(ctypes.byref(ofn)):
+            return {"cancelled": True, "files": []}
+
+        raw = ctypes.wstring_at(file_buf, buf_len)
+        parts = [p for p in raw.split("\0") if p]
+        if not parts:
+            return {"cancelled": True, "files": []}
+        if len(parts) == 1:
+            picked = [parts[0]]
+        else:
+            directory = Path(parts[0])
+            picked = [str(directory / name) for name in parts[1:]]
+        return {"files": _file_info_list(picked)}
+
+    # Folder dialog via SHBrowseForFolderW
+    class BROWSEINFOW(ctypes.Structure):
+        _fields_ = [
+            ("hwndOwner", wintypes.HWND),
+            ("pidlRoot", ctypes.c_void_p),
+            ("pszDisplayName", wintypes.LPWSTR),
+            ("lpszTitle", wintypes.LPCWSTR),
+            ("ulFlags", wintypes.UINT),
+            ("lpfn", ctypes.c_void_p),
+            ("lParam", wintypes.LPARAM),
+            ("iImage", ctypes.c_int),
+        ]
+
+    SHBrowseForFolderW = shell32.SHBrowseForFolderW
+    SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
+    SHBrowseForFolderW.restype = ctypes.c_void_p
+
+    SHGetPathFromIDListW = shell32.SHGetPathFromIDListW
+    SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
+    SHGetPathFromIDListW.restype = wintypes.BOOL
+
+    ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+
+    disp_buf = ctypes.create_unicode_buffer(260)
+    bi = BROWSEINFOW()
+    bi.hwndOwner = owner_hwnd
+    bi.pszDisplayName = disp_buf
+    bi.lpszTitle = "Select Folder Containing Genome FASTAs" if dialog_mode == "import_folder" else "Choose CentAtom Output Folder"
+    bi.ulFlags = 0x00000001 | 0x00000040  # BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
+
+    pidl = SHBrowseForFolderW(ctypes.byref(bi))
+    if not pidl:
+        return {"cancelled": True, "files": []}
+    try:
+        out_buf = ctypes.create_unicode_buffer(32768)
+        if not SHGetPathFromIDListW(pidl, out_buf):
+            return {"cancelled": True, "files": []}
+        folder = Path(out_buf.value).resolve()
+        if dialog_mode == "output_folder":
+            return {"folder": str(folder)}
+        return {"folder": str(folder), "files": _file_info_list(_scan_folder_fastas(folder))}
+    finally:
+        ole32.CoTaskMemFree(pidl)
+
+
+class _DialogDispatcher:
+    """Runs all OS native file/folder dialogs on a single dedicated STA thread so windows never hide or deadlock."""
+
+    def __init__(self):
+        self._req_q: queue.Queue = queue.Queue()
+        self._busy_lock = threading.Lock()
+        self._active_popup_hwnd: int = 0
+        self._worker = threading.Thread(target=self._loop, name="CentAtomDialogSTA", daemon=True)
+        self._worker.start()
+
+    @property
+    def is_busy(self) -> bool:
+        return self._busy_lock.locked()
+
+    def close_active_popup(self):
+        """Send WM_CLOSE to any open file/folder dialog if the main app window closes."""
+        hwnd = self._active_popup_hwnd
+        if os.name == "nt" and hwnd:
+            try:
+                from ctypes import wintypes
+
+                PostMessageW = ctypes.windll.user32.PostMessageW
+                PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+                PostMessageW(wintypes.HWND(hwnd), 0x0010, 0, 0)  # WM_CLOSE
+            except Exception:
+                pass
+
+    def open_dialog(self, dialog_mode: str, initial_dir: str | None = None) -> dict:
+        if not self._busy_lock.acquire(blocking=False):
+            return {"busy": True, "cancelled": True, "files": []}
+        try:
+            reply_q: queue.Queue = queue.Queue(maxsize=1)
+            self._req_q.put((dialog_mode, initial_dir, reply_q))
+            return reply_q.get()
+        finally:
+            self._busy_lock.release()
+
+    def _loop(self):
+        if os.name == "nt":
+            try:
+                ctypes.windll.ole32.CoInitializeEx(None, 0x2)
+            except Exception:
+                pass
+        tk_root = None
+        tk_filedialog = None
+        if sys.platform != "darwin":
+            try:
+                import tkinter as tk
+                from tkinter import filedialog
+
+                tk_root = tk.Tk()
+                tk_root.geometry("1x1+360+220")
+                try:
+                    tk_root.attributes("-alpha", 0.0)
+                except Exception:
+                    pass
+                tk_root.withdraw()
+                tk_filedialog = filedialog
+            except Exception:
+                tk_root = None
+                tk_filedialog = None
+
+        while True:
+            dialog_mode, initial_dir, reply_q = self._req_q.get()
+            try:
+                res = self._handle_one(dialog_mode, initial_dir, tk_root, tk_filedialog)
+            except Exception as exc:
+                res = {"error": f"Native dialog failed: {exc}", "files": []}
+            reply_q.put(res)
+
+    def _handle_one(self, dialog_mode: str, initial_dir: str | None, tk_root, tk_filedialog) -> dict:
+        cleaned_init = _clean_path_str(initial_dir or "")
+        if cleaned_init and Path(cleaned_init).is_file():
+            cleaned_init = str(Path(cleaned_init).parent)
+        start_dir = str(Path(cleaned_init).expanduser()) if cleaned_init and Path(cleaned_init).exists() else str(Path.home())
+
+        # 1. macOS Cocoa Finder via osascript
+        if sys.platform == "darwin":
             if dialog_mode == "single_file":
                 script = 'POSIX path of (choose file with prompt "Select Genome FASTA (.fa / .fna / .fa.gz)")'
                 proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
@@ -205,95 +480,105 @@ def open_native_dialog(dialog_mode: str, initial_dir: str | None = None) -> dict
                     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
                     return {"files": _file_info_list(lines)}
                 return {"cancelled": True, "files": []}
-            if dialog_mode in ("import_folder", "output_folder"):
-                prompt = "Select Folder Containing Genome FASTAs" if dialog_mode == "import_folder" else "Choose Output Folder"
-                script = f'POSIX path of (choose folder with prompt "{prompt}")'
-                proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
-                if proc.returncode == 0 and proc.stdout.strip():
-                    folder = Path(proc.stdout.strip()).resolve()
-                    if dialog_mode == "output_folder":
-                        return {"folder": str(folder)}
-                    return {"folder": str(folder), "files": _file_info_list(_scan_folder_fastas(folder))}
-                return {"cancelled": True, "files": []}
-        except Exception:
-            pass
-
-    # 2. Windows PowerShell WinForms native dialog (works even without tkinter in embedded Python)
-    if os.name == "nt":
-        try:
-            if dialog_mode in ("single_file", "multi_files"):
-                multi = "$true" if dialog_mode == "multi_files" else "$false"
-                ps = (
-                    "Add-Type -AssemblyName System.Windows.Forms; "
-                    "$dlg = New-Object System.Windows.Forms.OpenFileDialog; "
-                    f"$dlg.InitialDirectory = '{start_dir.replace(chr(39), chr(39)*2)}'; "
-                    "$dlg.Filter = 'FASTA Assemblies (*.fa;*.fasta;*.fna;*.fas;*.gz)|*.fa;*.fasta;*.fna;*.fas;*.gz|All Files (*.*)|*.*'; "
-                    f"$dlg.Multiselect = {multi}; "
-                    "if ($dlg.ShowDialog() -eq 'OK') { $dlg.FileNames -join \"`n\" }"
-                )
-                proc = subprocess.run(
-                    ["powershell", "-NoProfile", "-STA", "-Command", ps],
-                    capture_output=True, text=True, check=False,
-                )
-                if proc.returncode == 0 and proc.stdout.strip():
-                    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
-                    return {"files": _file_info_list(lines)}
-                return {"cancelled": True, "files": []}
-            if dialog_mode in ("import_folder", "output_folder"):
-                desc = "Select folder with FASTA genomes" if dialog_mode == "import_folder" else "Choose CentAtom output folder"
-                ps = (
-                    "Add-Type -AssemblyName System.Windows.Forms; "
-                    "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
-                    f"$dlg.Description = '{desc}'; "
-                    "$dlg.ShowNewFolderButton = $true; "
-                    "if ($dlg.ShowDialog() -eq 'OK') { $dlg.SelectedPath }"
-                )
-                proc = subprocess.run(
-                    ["powershell", "-NoProfile", "-STA", "-Command", ps],
-                    capture_output=True, text=True, check=False,
-                )
-                if proc.returncode == 0 and proc.stdout.strip():
-                    folder = Path(proc.stdout.strip()).resolve()
-                    if dialog_mode == "output_folder":
-                        return {"folder": str(folder)}
-                    return {"folder": str(folder), "files": _file_info_list(_scan_folder_fastas(folder))}
-                return {"cancelled": True, "files": []}
-        except Exception:
-            pass
-
-    # 3. Cross-platform Tkinter fallback
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
-
-        root = tk.Tk()
-        root.withdraw()
-        try:
-            root.attributes("-topmost", True)
-        except Exception:
-            pass
-        filetypes = [
-            ("FASTA files", "*.fa *.fasta *.fna *.fas *.fa.gz *.fasta.gz *.fna.gz *.fas.gz *.gz"),
-            ("All files", "*.*"),
-        ]
-        if dialog_mode == "single_file":
-            picked = filedialog.askopenfilename(initialdir=start_dir, filetypes=filetypes)
-            root.destroy()
-            return {"files": _file_info_list([picked])} if picked else {"cancelled": True, "files": []}
-        if dialog_mode == "multi_files":
-            picked = filedialog.askopenfilenames(initialdir=start_dir, filetypes=filetypes)
-            root.destroy()
-            return {"files": _file_info_list(list(picked))} if picked else {"cancelled": True, "files": []}
-        folder_picked = filedialog.askdirectory(initialdir=start_dir)
-        root.destroy()
-        if not folder_picked:
+            prompt = "Select Folder Containing Genome FASTAs" if dialog_mode == "import_folder" else "Choose Output Folder"
+            script = f'POSIX path of (choose folder with prompt "{prompt}")'
+            proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
+            if proc.returncode == 0 and proc.stdout.strip():
+                folder = Path(proc.stdout.strip()).resolve()
+                if dialog_mode == "output_folder":
+                    return {"folder": str(folder)}
+                return {"folder": str(folder), "files": _file_info_list(_scan_folder_fastas(folder))}
             return {"cancelled": True, "files": []}
-        folder = Path(folder_picked).resolve()
-        if dialog_mode == "output_folder":
-            return {"folder": str(folder)}
-        return {"folder": str(folder), "files": _file_info_list(_scan_folder_fastas(folder))}
-    except Exception as exc:
-        return {"error": f"Native file dialog unavailable: {exc}", "files": []}
+
+        # 2. Windows / Linux persistent STA Tkinter (invokes modern Windows IFileOpenDialog!)
+        if tk_root is not None and tk_filedialog is not None:
+            done_evt = threading.Event()
+            try:
+                tk_root.deiconify()
+                tk_root.attributes("-topmost", True)
+                tk_root.lift()
+                tk_root.update()
+
+                top_hwnd = 0
+                if os.name == "nt":
+                    try:
+                        frame_hex = tk_root.wm_frame()
+                        top_hwnd = int(frame_hex, 16) if frame_hex and frame_hex != "0x0" else tk_root.winfo_id()
+                    except Exception:
+                        top_hwnd = tk_root.winfo_id()
+                    _win32_force_foreground(top_hwnd)
+
+                    def _pin_popup_loop():
+                        from ctypes import wintypes
+
+                        user32 = ctypes.windll.user32
+                        user32.GetLastActivePopup.argtypes = [wintypes.HWND]
+                        user32.GetLastActivePopup.restype = wintypes.HWND
+                        for delay in (0.04, 0.10, 0.22, 0.45):
+                            if done_evt.wait(delay):
+                                return
+                            try:
+                                popup = user32.GetLastActivePopup(wintypes.HWND(top_hwnd))
+                                if popup and int(popup) != int(top_hwnd):
+                                    self._active_popup_hwnd = int(popup)
+                                    _win32_force_foreground(int(popup))
+                            except Exception:
+                                pass
+
+                    threading.Thread(target=_pin_popup_loop, daemon=True).start()
+
+                tk_root.focus_force()
+
+                filetypes = [
+                    ("FASTA Assemblies", "*.fa *.fasta *.fna *.fas *.fa.gz *.fasta.gz *.fna.gz *.fas.gz *.gz"),
+                    ("All files", "*.*"),
+                ]
+                if dialog_mode == "single_file":
+                    picked = tk_filedialog.askopenfilename(
+                        parent=tk_root, initialdir=start_dir, title="Select Genome FASTA File", filetypes=filetypes
+                    )
+                    return {"files": _file_info_list([picked])} if picked else {"cancelled": True, "files": []}
+                if dialog_mode == "multi_files":
+                    picked = tk_filedialog.askopenfilenames(
+                        parent=tk_root, initialdir=start_dir, title="Select Multiple Genome FASTA Files", filetypes=filetypes
+                    )
+                    return {"files": _file_info_list(list(picked))} if picked else {"cancelled": True, "files": []}
+
+                title = "Select Folder Containing FASTA Files" if dialog_mode == "import_folder" else "Choose Output Folder"
+                folder_picked = tk_filedialog.askdirectory(parent=tk_root, initialdir=start_dir, title=title)
+                if not folder_picked:
+                    return {"cancelled": True, "files": []}
+                folder = Path(folder_picked).resolve()
+                if dialog_mode == "output_folder":
+                    return {"folder": str(folder)}
+                return {"folder": str(folder), "files": _file_info_list(_scan_folder_fastas(folder))}
+            except Exception:
+                pass
+            finally:
+                done_evt.set()
+                self._active_popup_hwnd = 0
+                try:
+                    tk_root.withdraw()
+                except Exception:
+                    pass
+
+        # 3. Direct Win32 C-API fallback on Windows
+        if os.name == "nt":
+            return _win32_ctypes_fallback_dialog(dialog_mode, start_dir)
+
+        return {"error": "No graphical file dialog backend available on this system.", "files": []}
+
+
+_DIALOG_DISPATCHER: _DialogDispatcher | None = None
+_DIALOG_INIT_LOCK = threading.Lock()
+
+
+def open_native_dialog(dialog_mode: str, initial_dir: str | None = None) -> dict:
+    global _DIALOG_DISPATCHER
+    with _DIALOG_INIT_LOCK:
+        if _DIALOG_DISPATCHER is None:
+            _DIALOG_DISPATCHER = _DialogDispatcher()
+    return _DIALOG_DISPATCHER.open_dialog(dialog_mode, initial_dir)
 
 
 # ================= BACKGROUND PIPELINE RUNNER STATE =================
@@ -303,6 +588,7 @@ class _GuiState:
         self.monitor = _SystemMonitor()
         self.default_workdir = default_workdir
         self.running = False
+        self.run_id = 0
         self.mode = "single"
         self.threads = max(1, min(os.cpu_count() or 4, 4))
         self.started_at = 0.0
@@ -325,6 +611,7 @@ class _GuiState:
             elapsed = (time.perf_counter() - self.started_at) if self.running else self.elapsed_sec
             return {
                 "running": self.running,
+                "run_id": self.run_id,
                 "mode": self.mode,
                 "threads": self.threads,
                 "elapsed_sec": round(elapsed, 1),
@@ -344,11 +631,12 @@ class _GuiState:
                 raise RuntimeError("A CentAtom pipeline run is already in progress.")
             max_cpu = max(1, os.cpu_count() or 1)
             self.running = True
+            self.run_id += 1
             self.mode = config.get("mode", "single")
             self.threads = max(1, min(max_cpu, int(config.get("threads", 1))))
             self.started_at = time.perf_counter()
             self.elapsed_sec = 0.0
-            self.overall_pct = 4
+            self.overall_pct = 5
             self.unlocked_step = 0
             self.error = ""
             self.step_states = [
@@ -362,13 +650,12 @@ class _GuiState:
         worker = threading.Thread(target=self._run_worker, args=(config,), daemon=True)
         worker.start()
 
-    def _prepare_sources(self, fasta_paths: list[Path], outdir: Path) -> tuple[list[SequenceSource], dict[str, str]]:
-        """Build SequenceSource list while safely disambiguating duplicate sample stems across folders."""
+    def _prepare_sources(self, fasta_paths: list[Path]) -> tuple[list[SequenceSource], dict[str, str]]:
         raw_sources = []
         stem_counts: dict[str, int] = {}
         path_to_sample: dict[str, str] = {}
         for raw_p in fasta_paths:
-            p = Path(raw_p).expanduser().resolve()
+            p = Path(_clean_path_str(str(raw_p))).expanduser().resolve()
             if not p.is_file():
                 raise FileNotFoundError(f"Input FASTA file not found: {p}")
             base = p.stem
@@ -400,23 +687,25 @@ class _GuiState:
             os.environ[key] = "1"
 
         try:
-            outdir = Path(config.get("outdir") or (self.default_workdir / "Run_01")).expanduser().resolve()
+            raw_out = _clean_path_str(config.get("outdir") or "")
+            outdir = Path(raw_out).expanduser().resolve() if raw_out else (self.default_workdir / "Run_01").resolve()
             outdir.mkdir(parents=True, exist_ok=True)
             with self.lock:
                 self.outdir = outdir
 
             if config.get("mode") == "cross":
-                raw_files = [Path(x) for x in config.get("fastas", []) if str(x).strip()]
+                raw_files = [Path(_clean_path_str(x)) for x in config.get("fastas", []) if _clean_path_str(x)]
                 if len(raw_files) < 2:
                     raise ValueError("Cross-Species / Pangenome mode requires at least 2 FASTA files.")
             else:
-                single_fa = str(config.get("fasta", "")).strip()
+                single_fa = _clean_path_str(config.get("fasta", ""))
                 if not single_fa:
                     raise ValueError("Please select an input Genome FASTA file.")
                 raw_files = [Path(single_fa)]
 
-            sources, path_to_sample = self._prepare_sources(raw_files, outdir)
-            ref_path = str(Path(config["ref_fasta"]).expanduser().resolve()) if config.get("ref_fasta") else ""
+            sources, path_to_sample = self._prepare_sources(raw_files)
+            ref_clean = _clean_path_str(config.get("ref_fasta", ""))
+            ref_path = str(Path(ref_clean).expanduser().resolve()) if ref_clean else ""
             ref_sample = path_to_sample.get(ref_path)
 
             threads = self.threads
@@ -437,6 +726,8 @@ class _GuiState:
                     ),
                 )
                 d1 = time.perf_counter() - t0
+                if d1 < 0.22:
+                    time.sleep(0.22 - d1)
                 p1 = build_studio_payload(outdir)
                 with self.lock:
                     self.step_states[0] = {"status": "done", "time": f"{d1:.1f}s"}
@@ -450,6 +741,8 @@ class _GuiState:
                 lib_dir = outdir / "build-lib"
                 build_library(((s.name, seq) for s, seq in load_sequences(refined)), lib_dir, threads=threads)
                 d2 = time.perf_counter() - t1
+                if d2 < 0.22:
+                    time.sleep(0.22 - d2)
                 p2 = build_studio_payload(outdir)
                 with self.lock:
                     self.step_states[1] = {"status": "done", "time": f"{d2:.1f}s"}
@@ -470,6 +763,8 @@ class _GuiState:
                     threads=threads,
                 )
                 d3 = time.perf_counter() - t2
+                if d3 < 0.22:
+                    time.sleep(0.22 - d3)
                 p3 = build_studio_payload(outdir)
                 with self.lock:
                     self.step_states[2] = {"status": "done", "time": f"{d3:.1f}s"}
@@ -533,7 +828,11 @@ def _locate_quickstart_examples() -> tuple[str, list[dict]]:
     if meipass:
         candidates.append(Path(meipass) / "examples" / "quickstart" / "data")
     if getattr(sys, "executable", None):
-        candidates.append(Path(sys.executable).resolve().parent / "examples" / "quickstart" / "data")
+        exe_parent = Path(sys.executable).resolve().parent
+        candidates.extend([
+            exe_parent / "examples" / "quickstart" / "data",
+            exe_parent / "_internal" / "examples" / "quickstart" / "data",
+        ])
     pkg_root = Path(__file__).resolve().parent.parent.parent
     candidates.append(pkg_root / "examples" / "quickstart" / "data")
 
@@ -545,21 +844,32 @@ def _locate_quickstart_examples() -> tuple[str, list[dict]]:
     return "", []
 
 
-def create_server(host: str = "127.0.0.1", port: int = 0, workdir: Path | None = None) -> ThreadingHTTPServer:
+def create_server(
+    host: str = "127.0.0.1",
+    port: int = 0,
+    workdir: Path | None = None,
+    auto_exit_on_close: bool = False,
+) -> ThreadingHTTPServer:
+    _ensure_safe_stdio()
     default_out = (Path(workdir) if workdir else (Path.home() / "CentAtom_Results")).resolve()
     gui_state = _GuiState(default_out)
     studio_html_path = Path(__file__).resolve().parent / "studio.html"
+    last_activity = [time.monotonic()]
+    close_timer_lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
-            # Keep terminal quiet during 500ms telemetry polling
             return
+
+        def _touch(self):
+            last_activity[0] = time.monotonic()
 
         def _send_json(self, obj: dict, status: int = HTTPStatus.OK):
             body = json.dumps(obj).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -571,12 +881,14 @@ def create_server(host: str = "127.0.0.1", port: int = 0, workdir: Path | None =
             return json.loads(self.rfile.read(length).decode("utf-8"))
 
         def do_GET(self):
+            self._touch()
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
                 html_bytes = studio_html_path.read_bytes()
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
                 self.send_header("Content-Length", str(len(html_bytes)))
                 self.end_headers()
                 self.wfile.write(html_bytes)
@@ -616,6 +928,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0, workdir: Path | None =
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     )
                     self.send_header("Content-Disposition", 'attachment; filename="CentAtom_Summary.xlsx"')
+                    self.send_header("Connection", "close")
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     self.wfile.write(data)
@@ -627,6 +940,29 @@ def create_server(host: str = "127.0.0.1", port: int = 0, workdir: Path | None =
 
         def do_POST(self):
             path = self.path.split("?", 1)[0]
+            if path == "/api/client_closed":
+                # Read and discard body, then check after 5s whether window truly closed (vs F5 reload)
+                try:
+                    _ = self._read_json()
+                except Exception:
+                    pass
+                self._send_json({"ok": True})
+                if auto_exit_on_close:
+                    closed_at = time.monotonic()
+                    if _DIALOG_DISPATCHER is not None:
+                        _DIALOG_DISPATCHER.close_active_popup()
+
+                    def _check_shutdown():
+                        time.sleep(5.0)
+                        with close_timer_lock:
+                            dialog_busy = _DIALOG_DISPATCHER.is_busy if _DIALOG_DISPATCHER else False
+                            if last_activity[0] <= closed_at and not gui_state.running and not dialog_busy:
+                                server.shutdown()
+
+                    threading.Thread(target=_check_shutdown, daemon=True).start()
+                return
+
+            self._touch()
             try:
                 body = self._read_json()
             except Exception as exc:
@@ -641,7 +977,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0, workdir: Path | None =
             if path == "/api/run":
                 try:
                     gui_state.start_job(body)
-                    self._send_json({"started": True})
+                    self._send_json({"started": True, "run_id": gui_state.run_id})
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
@@ -653,7 +989,6 @@ def create_server(host: str = "127.0.0.1", port: int = 0, workdir: Path | None =
                     svg_markup = str(body.get("svg_markup", ""))
                     raw = render_svg_to_format(svg_markup, fmt, dpi=300)
 
-                    # Also persist exported figure into outdir/studio_exports/ if a run outdir exists
                     snap = gui_state.snapshot()
                     if snap["outdir"]:
                         exp_dir = Path(snap["outdir"]) / "studio_exports"
@@ -670,6 +1005,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0, workdir: Path | None =
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", mime)
                     self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+                    self.send_header("Connection", "close")
                     self.send_header("Content-Length", str(len(raw)))
                     self.end_headers()
                     self.wfile.write(raw)
@@ -678,7 +1014,8 @@ def create_server(host: str = "127.0.0.1", port: int = 0, workdir: Path | None =
                 return
 
             if path == "/api/open_folder":
-                target = Path(body.get("folder") or str(default_out)).expanduser()
+                raw_target = _clean_path_str(body.get("folder") or str(default_out))
+                target = Path(raw_target).expanduser()
                 target.mkdir(parents=True, exist_ok=True)
                 try:
                     if os.name == "nt":
@@ -700,17 +1037,37 @@ def create_server(host: str = "127.0.0.1", port: int = 0, workdir: Path | None =
 
 
 def _open_desktop_window(url: str):
-    """Prefer standalone desktop app window mode (Edge/Chrome --app) on Windows, falling back to browser."""
+    """Open a clean, proxy-immune standalone desktop app window on Windows (zero extensions/proxy interference)."""
     if os.name == "nt":
-        edge_candidates = [
+        profile_dir = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "CentAtom" / "AppWindowProfile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        browser_candidates = [
             shutil.which("msedge"),
             r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            shutil.which("chrome"),
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         ]
-        for exe in edge_candidates:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        for exe in browser_candidates:
             if exe and Path(exe).is_file():
                 try:
-                    subprocess.Popen([str(exe), f"--app={url}", "--window-size=1220,900"])
+                    subprocess.Popen(
+                        [
+                            str(exe),
+                            f"--app={url}",
+                            f"--user-data-dir={profile_dir}",
+                            "--window-size=1240,900",
+                            "--no-first-run",
+                            "--no-default-browser-check",
+                            "--disable-extensions",
+                            "--no-proxy-server",
+                        ],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=flags,
+                    )
                     return
                 except OSError:
                     pass
@@ -722,24 +1079,28 @@ def launch_gui(
     port: int = 0,
     open_browser: bool = True,
     workdir: Path | None = None,
+    auto_exit_on_close: bool | None = None,
 ) -> int:
-    server = create_server(host=host, port=port, workdir=workdir)
+    _ensure_safe_stdio()
+    if auto_exit_on_close is None:
+        auto_exit_on_close = bool(getattr(sys, "frozen", False) and os.name == "nt")
+    server = create_server(host=host, port=port, workdir=workdir, auto_exit_on_close=auto_exit_on_close)
     bound_host, bound_port = server.server_address[:2]
     url = f"http://{bound_host}:{bound_port}/"
     print(f"CentAtom Desktop Studio v{__version__} listening at {url}", flush=True)
-    print("Press Ctrl+C in this terminal (or close the console window) to stop.", flush=True)
     if open_browser:
-        threading.Timer(0.25, _open_desktop_window, args=(url,)).start()
+        threading.Timer(0.2, _open_desktop_window, args=(url,)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down CentAtom Desktop Studio...", flush=True)
+        pass
     finally:
         server.server_close()
     return 0
 
 
 def main(argv=None) -> int:
+    _ensure_safe_stdio()
     parser = argparse.ArgumentParser(prog="centatom-gui", description="Launch CentAtom Desktop Visual Studio.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0)

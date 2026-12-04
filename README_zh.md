@@ -21,8 +21,8 @@
 > [!TIP]
 > ### 📦 免配置 ZIP 软件包直接下载（无需安装 `git` 或配置环境！）
 > * **🪟 Windows 10/11 免安装双击桌面版 & CMD 命令行一体包 (`CentAtom-v1.0.0-Windows-x64-Portable.zip`)**：[**👉 前往 GitHub Releases 直接下载最新 Windows 免安装 `.ZIP` 包**](https://github.com/CongyangY/CentAtom/releases/latest)
->   * **图形界面点选即用**：下载解压后直接双击 **`CentAtom.exe`**（或 `Start_CentAtom_GUI.bat`）即可打开可视化界面。包内已预置官方 `minimap2.exe` 与 C 语言 k-mer 加速扩展，**无需安装 Python、Conda、WSL，也无需配置任何环境变量**。
->   * **Windows `CMD` / PowerShell 命令行支持**：同一个 `CentAtom.exe` 也完全兼容命令行模式，可在 `CMD` 中直接执行 `CentAtom.exe run --fasta ...` 等全部子命令。
+>   * **图形界面点选即用（全程无黑框）**：下载解压后直接双击 **`CentAtom.exe`** 即可打开纯图形化工作台。包内已预置官方静态编译 `minimap2.exe` (v2.31) 与 C 语言 k-mer 加速扩展，**无需安装 Python、Conda、WSL，也无需配置任何环境变量**。
+>   * **Windows `CMD` / PowerShell 命令行支持**：同目录下附带 **`centatom-cli.exe`**，可在 `CMD` 中直接执行 `centatom-cli.exe run --fasta ...` 等全部子命令。
 > * **📁 源码 `.ZIP` 压缩包下载（适合未安装 `git` 的 Linux / macOS / Python 用户）**：[**👉 直接下载源码 `.ZIP` 压缩包**](https://github.com/CongyangY/CentAtom/archive/refs/heads/main.zip) *（或使用下方的 `git clone`、`conda`、`pip` 方式安装）。*
 
 ---

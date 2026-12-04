@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import math
+import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -279,7 +280,16 @@ def _greedy_clusters(similarity, threshold):
 
 
 def _alignment_rows(executable, arguments):
-    result = subprocess.run([str(executable), *map(str, arguments)], capture_output=True, text=True)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    result = subprocess.run(
+        [str(executable), *map(str, arguments)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=flags,
+    )
     if result.returncode:
         raise RuntimeError(f"minimap2 exited with code {result.returncode}\n{result.stderr.strip()}")
     for line in result.stdout.splitlines():

@@ -47,4 +47,5 @@ jobs:
           tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
           name: "CentAtom ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}"
           files: dist/CentAtom-*-Windows-x64-Portable.zip
+          overwrite_files: true
           generate_release_notes: true

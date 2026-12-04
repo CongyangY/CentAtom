@@ -272,12 +272,17 @@ def check_minimap2_status(executable=None):
     except FileNotFoundError:
         return None, ""
     try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         proc = subprocess.run(
             [resolved, "--version"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
+            creationflags=flags,
         )
         version = (proc.stdout or proc.stderr or "").strip().splitlines()[0] if (proc.stdout or proc.stderr) else ""
     except OSError:

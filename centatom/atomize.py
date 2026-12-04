@@ -1,6 +1,7 @@
 """Map local repeat templates and assign disjoint physical genome intervals."""
 
 import math
+import os
 import re
 import subprocess
 from bisect import bisect_left, bisect_right
@@ -167,7 +168,17 @@ def _map_core(executable, options, library, library_lengths, sequence, scratch, 
     tiles = _tile_queries(sequence, query)
     hits = []
     command = [executable, *options, str(library), str(query)]
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log, text=True) as process:
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=log,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=flags,
+    ) as process:
         for line in process.stdout:
             hit = parse_hit(line, tiles, library_lengths)
             if hit.end - hit.start >= min_atom_bp and hit.matches:
@@ -207,7 +218,7 @@ def atomize_sources(sources, library, library_meta, outdir, *, sensitivity="stan
     if sensitivity == "sensitive":
         options.extend(["-k", "11", "-w", "5", "-m", "30", "-s", "40"])
     summary = []
-    with TemporaryDirectory(prefix=".map-", dir=outdir) as directory, (outdir / "minimap2.log").open("w") as log:
+    with TemporaryDirectory(prefix=".map-", dir=outdir) as directory, (outdir / "minimap2.log").open("w", encoding="utf-8") as log:
         for source, sequence in load_sequences(sources):
             start = perf_counter()
             log.write(f"\n[{source.key}]\n")

@@ -22,6 +22,7 @@ hiddenimports = [
     "centatom.gui",
     "centatom.gui.server",
     "centatom.gui.plots_svg",
+    "psutil",
     "matplotlib.backends.backend_agg",
     "matplotlib.backends.backend_pdf",
     "matplotlib.backends.backend_svg",
@@ -34,7 +35,7 @@ hiddenimports = [
 ]
 hiddenimports += collect_submodules("ot")
 
-a = Analysis(
+gui_a = Analysis(
     [str(Path(SPECPATH) / "CentAtom_Desktop.py")],
     pathex=[str(ROOT)],
     binaries=binaries,
@@ -46,14 +47,43 @@ a = Analysis(
     excludes=["pytest", "IPython", "notebook"],
     noarchive=False,
 )
-pyz = PYZ(a.pure)
+gui_pyz = PYZ(gui_a.pure)
 
-exe = EXE(
-    pyz,
-    a.scripts,
+# Pure Windows GUI executable: console=False -> ZERO black CMD window when double-clicked!
+gui_exe = EXE(
+    gui_pyz,
+    gui_a.scripts,
     [],
     exclude_binaries=True,
     name="CentAtom",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,
+)
+
+cli_a = Analysis(
+    [str(Path(SPECPATH) / "CentAtom_CLI.py")],
+    pathex=[str(ROOT)],
+    binaries=[],
+    datas=[],
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["pytest", "IPython", "notebook"],
+    noarchive=False,
+)
+cli_pyz = PYZ(cli_a.pure)
+
+# Companion console CLI executable sharing the exact same _internal folder for CMD/PowerShell users
+cli_exe = EXE(
+    cli_pyz,
+    cli_a.scripts,
+    [],
+    exclude_binaries=True,
+    name="centatom-cli",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -62,9 +92,12 @@ exe = EXE(
 )
 
 coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
+    gui_exe,
+    gui_a.binaries,
+    gui_a.datas,
+    cli_exe,
+    cli_a.binaries,
+    cli_a.datas,
     strip=False,
     upx=False,
     upx_exclude=[],

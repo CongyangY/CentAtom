@@ -415,6 +415,7 @@
       </div>
 
       <div id="error-banner" class="hidden" style="padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:var(--danger);font-weight:600;font-size:12px;"></div>
+      <div id="ok-banner" class="hidden" style="padding:9px 12px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;color:var(--success);font-weight:600;font-size:12px;"></div>
     </section>
 
     <!-- ================= 3. LIVE RUNTIME TELEMETRY & STEP PROGRESS ================= -->
@@ -425,7 +426,7 @@
             <span data-i18n="metProgress">Overall Progress</span>
             <i id="run-dot" class="dot" style="background:var(--success);"></i>
           </div>
-          <div id="met-pct" class="metric-val mono">100%</div>
+          <div id="met-pct" class="metric-val mono">0%</div>
         </div>
 
         <div class="metric-tile">
@@ -438,17 +439,17 @@
             <span data-i18n="metCpu">CPU Usage</span>
             <span id="met-cpu-bars" style="display:inline-flex;align-items:flex-end;gap:2px;height:12px;"></span>
           </div>
-          <div id="met-cpu" class="metric-val mono" style="color:var(--primary);">6%</div>
+          <div id="met-cpu" class="metric-val mono" style="color:var(--primary);">0%</div>
         </div>
 
         <div class="metric-tile">
           <div class="muted" style="font-size:12px;" data-i18n="metRam">Memory (RAM)</div>
-          <div id="met-ram" class="metric-val mono">0.28 GB</div>
+          <div id="met-ram" class="metric-val mono">0.25 GB</div>
         </div>
       </div>
 
       <div class="prog-track">
-        <div id="main-prog-bar" class="prog-fill" style="width:100%;"></div>
+        <div id="main-prog-bar" class="prog-fill" style="width:0%;"></div>
       </div>
 
       <div id="step-grid" class="step-grid"></div>
@@ -583,6 +584,9 @@
         msgExportedFmt: "Exported {fmt} ({file}) — Arial editable text & elements preserved!",
         msgImportedN: "Imported {n} FASTA file(s)",
         msgOutFolderSet: "Output folder set to: {dir}",
+        msgOpeningDialog: "Opening system file/folder dialog...",
+        msgRunDoneFmt: "✅ Analysis completed in {sec}s! Results saved to: {dir}",
+        msgDisconnected: "⚠️ Local CentAtom background service stopped. Please double-click CentAtom.exe to reopen.",
         emptyCrossHint: "No genomes in list yet. Click '📂 Select Multiple Files...' or '📁 Import Entire Folder...' above."
       },
       zh: {
@@ -645,6 +649,9 @@
         msgExportedFmt: "已导出 {fmt} ({file}) —— Arial 文字与图形元素均可独立编辑！",
         msgImportedN: "已导入 {n} 个 FASTA 序列文件",
         msgOutFolderSet: "输出目录已设为: {dir}",
+        msgOpeningDialog: "正在打开系统文件/文件夹选择窗口...",
+        msgRunDoneFmt: "✅ 分析全部完成（耗时 {sec} 秒）！结果已保存至：{dir}",
+        msgDisconnected: "⚠️ 本地 CentAtom 后台服务已断开，请重新双击 CentAtom.exe 启动。",
         emptyCrossHint: "列表为空，请点击上方「📂 批量选择多个文件...」或「📁 一次导入整个文件夹...」添加数据。"
       }
     };
@@ -676,14 +683,17 @@
 
     let crossGenomes = [];
     let stepStates = [
-      { status: "done", time: "Ready" },
-      { status: "done", time: "Ready" },
-      { status: "done", time: "Ready" },
-      { status: "done", time: "Ready" }
+      { status: "wait", time: "" },
+      { status: "wait", time: "" },
+      { status: "wait", time: "" },
+      { status: "wait", time: "" }
     ];
     let unlockedStep = 4;
     let liveData = null;
     let pollTimer = null;
+    let dialogBusy = false;
+    let lastCompletedRunId = 0;
+    let missedPings = 0;
 
     // ================= SYSTEM INITIALIZATION =================
     async function initStudio() {
@@ -746,34 +756,50 @@
       document.getElementById("cpu-slot-pills").innerHTML = html;
     }
 
-    // ================= NATIVE DIALOGS WITH FALLBACK =================
-    async function callDialog(dialogMode) {
+    // ================= NATIVE DIALOGS WITH INSTANT FEEDBACK & GUARD =================
+    async function callDialog(dialogMode, initialDir = "") {
+      if (dialogBusy) return { busy: true };
+      dialogBusy = true;
+      showBannerMsg(I18N[lang].msgOpeningDialog);
       try {
         const res = await fetch("/api/dialog", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: dialogMode })
+          body: JSON.stringify({ mode: dialogMode, initial_dir: initialDir })
         });
         if (res.ok) return await res.json();
-      } catch (_) {}
-      return null;
+        return { error: `HTTP ${res.status}` };
+      } catch (err) {
+        return { unreachable: true, error: String(err) };
+      } finally {
+        dialogBusy = false;
+      }
     }
 
     async function pickSingleFile() {
-      const data = await callDialog("single_file");
-      if (data && !data.error) {
+      const cur = document.getElementById("single-fasta").value.trim();
+      const data = await callDialog("single_file", cur);
+      if (data?.busy) return;
+      if (data && !data.unreachable && !data.error) {
         if (data.files && data.files.length) {
           document.getElementById("single-fasta").value = data.files[0].path;
           showBannerMsg(I18N[lang].msgImportedN.replace("{n}", 1));
         }
         return;
       }
+      if (data?.error && !data.unreachable) {
+        const errEl = document.getElementById("error-banner");
+        errEl.textContent = data.error;
+        errEl.classList.remove("hidden");
+      }
       document.getElementById("picker-single-file").click();
     }
 
     async function pickSingleFolder() {
-      const data = await callDialog("import_folder");
-      if (data && !data.error) {
+      const cur = document.getElementById("single-fasta").value.trim();
+      const data = await callDialog("import_folder", cur);
+      if (data?.busy) return;
+      if (data && !data.unreachable && !data.error) {
         if (data.files && data.files.length) {
           document.getElementById("single-fasta").value = data.files[0].path;
           showBannerMsg(I18N[lang].msgImportedN.replace("{n}", 1));
@@ -784,8 +810,10 @@
     }
 
     async function pickMultiFiles() {
-      const data = await callDialog("multi_files");
-      if (data && !data.error) {
+      const refDir = crossGenomes[0]?.path || "";
+      const data = await callDialog("multi_files", refDir);
+      if (data?.busy) return;
+      if (data && !data.unreachable && !data.error) {
         if (data.files && data.files.length) mergeCohortFiles(data.files);
         return;
       }
@@ -793,8 +821,10 @@
     }
 
     async function pickMultiFolder() {
-      const data = await callDialog("import_folder");
-      if (data && !data.error) {
+      const refDir = crossGenomes[0]?.path || "";
+      const data = await callDialog("import_folder", refDir);
+      if (data?.busy) return;
+      if (data && !data.unreachable && !data.error) {
         if (data.files && data.files.length) mergeCohortFiles(data.files);
         return;
       }
@@ -802,10 +832,16 @@
     }
 
     async function pickOutputFolder(inputId) {
-      const data = await callDialog("output_folder");
+      const cur = document.getElementById(inputId).value.trim();
+      const data = await callDialog("output_folder", cur);
+      if (data?.busy) return;
       if (data && data.folder) {
         document.getElementById(inputId).value = data.folder;
         showBannerMsg(I18N[lang].msgOutFolderSet.replace("{dir}", data.folder));
+      } else if (data?.unreachable) {
+        const errEl = document.getElementById("error-banner");
+        errEl.textContent = I18N[lang].msgDisconnected;
+        errEl.classList.remove("hidden");
       }
     }
 
@@ -905,7 +941,28 @@
     // ================= LIVE EXECUTION & TELEMETRY POLLING =================
     async function startPipelineRun() {
       const errEl = document.getElementById("error-banner");
+      const okEl = document.getElementById("ok-banner");
+      const btn = document.getElementById("btn-run");
+      const btnSpan = document.querySelector("#btn-run [data-i18n='btnRun']");
       errEl.classList.add("hidden");
+      okEl.classList.add("hidden");
+
+      // Immediate 0ms visual feedback on click!
+      btn.disabled = true;
+      btnSpan.textContent = I18N[lang].btnRunning;
+      document.getElementById("run-dot").style.background = "var(--warning)";
+      document.getElementById("met-pct").textContent = "5%";
+      document.getElementById("main-prog-bar").style.width = "5%";
+      document.getElementById("met-time").textContent = "00:00.0";
+      stepStates = [
+        { status: "run", time: "" },
+        { status: "wait", time: "" },
+        { status: "wait", time: "" },
+        { status: "wait", time: "" }
+      ];
+      unlockedStep = 0;
+      renderStepGrid();
+      renderFigureStream();
 
       const payload = {
         mode,
@@ -926,16 +983,25 @@
         });
         const data = await res.json();
         if (!res.ok || data.error) {
+          btn.disabled = false;
+          btnSpan.textContent = I18N[lang].btnRun;
+          document.getElementById("run-dot").style.background = "var(--danger)";
           errEl.textContent = data.error || "Failed to start pipeline.";
           errEl.classList.remove("hidden");
+          unlockedStep = 4;
+          renderFigureStream();
           return;
         }
-        unlockedStep = 0;
-        renderFigureStream();
-        startStatusPolling(420);
+        await pollStatusOnce();
+        startStatusPolling(180);
       } catch (e) {
-        errEl.textContent = String(e);
+        btn.disabled = false;
+        btnSpan.textContent = I18N[lang].btnRun;
+        document.getElementById("run-dot").style.background = "var(--danger)";
+        errEl.textContent = I18N[lang].msgDisconnected + " (" + String(e) + ")";
         errEl.classList.remove("hidden");
+        unlockedStep = 4;
+        renderFigureStream();
       }
     }
 
@@ -949,6 +1015,7 @@
         const res = await fetch("/api/status");
         if (!res.ok) return;
         const st = await res.json();
+        missedPings = 0;
 
         const mins = String(Math.floor(st.elapsed_sec / 60)).padStart(2, "0");
         const secs = (st.elapsed_sec % 60).toFixed(1).padStart(4, "0");
@@ -957,8 +1024,10 @@
         document.getElementById("met-ram").textContent = `${st.ram_gb.toFixed(2)} GB`;
         updateCpuMiniBars(st.running);
 
+        const btn = document.getElementById("btn-run");
         const btnSpan = document.querySelector("#btn-run [data-i18n='btnRun']");
         if (st.running) {
+          btn.disabled = true;
           btnSpan.textContent = I18N[lang].btnRunning;
           document.getElementById("run-dot").style.background = "var(--warning)";
           document.getElementById("met-pct").textContent = `${st.overall_pct}%`;
@@ -966,9 +1035,10 @@
           stepStates = st.step_states;
           renderStepGrid();
         } else {
+          btn.disabled = false;
           btnSpan.textContent = I18N[lang].btnRun;
           document.getElementById("run-dot").style.background = st.error ? "var(--danger)" : "var(--success)";
-          if (st.overall_pct > 0) {
+          if (st.run_id > 0) {
             document.getElementById("met-pct").textContent = `${st.overall_pct}%`;
             document.getElementById("main-prog-bar").style.width = `${st.overall_pct}%`;
             stepStates = st.step_states;
@@ -978,8 +1048,15 @@
             const errEl = document.getElementById("error-banner");
             errEl.textContent = st.error;
             errEl.classList.remove("hidden");
+          } else if (st.run_id > 0 && st.overall_pct === 100 && lastCompletedRunId !== st.run_id) {
+            lastCompletedRunId = st.run_id;
+            const okEl = document.getElementById("ok-banner");
+            okEl.textContent = I18N[lang].msgRunDoneFmt
+              .replace("{sec}", st.elapsed_sec.toFixed(1))
+              .replace("{dir}", st.outdir || "");
+            okEl.classList.remove("hidden");
           }
-          startStatusPolling(2000);
+          startStatusPolling(1800);
         }
 
         if (st.payload) {
@@ -991,8 +1068,19 @@
             renderFigureStream();
           }
         }
-      } catch (_) {}
+      } catch (_) {
+        missedPings++;
+        if (missedPings >= 3) {
+          const errEl = document.getElementById("error-banner");
+          errEl.textContent = I18N[lang].msgDisconnected;
+          errEl.classList.remove("hidden");
+        }
+      }
     }
+
+    window.addEventListener("pagehide", () => {
+      try { navigator.sendBeacon("/api/client_closed", "{}"); } catch (_) {}
+    });
 
     function renderStepGrid() {
       const keys = ["st1", "st2", "st3", "st4"];

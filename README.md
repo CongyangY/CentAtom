@@ -21,8 +21,8 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
 > [!TIP]
 > ### 📦 Direct ZIP Downloads (No `git` or Environment Setup Needed!)
 > * **🪟 Windows 10/11 Zero-Install Desktop & CMD Bundle (`CentAtom-v1.0.0-Windows-x64-Portable.zip`)**: [**👉 Download Latest Windows Portable `.ZIP` from GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest)
->   * **Point-and-Click GUI**: Unzip and double-click **`CentAtom.exe`** (or `Start_CentAtom_GUI.bat`). Pre-bundles official `minimap2.exe` and C k-mer acceleration—no Python, Conda, WSL, or `PATH` setup required.
->   * **Windows `CMD` / PowerShell CLI**: The same `CentAtom.exe` also runs all standard CLI subcommands directly from Windows `CMD` (`CentAtom.exe run --fasta ...`).
+>   * **Point-and-Click GUI (Zero Console Box)**: Unzip and double-click **`CentAtom.exe`**. Pre-bundles official static `minimap2.exe` (v2.31) and C k-mer acceleration—no Python, Conda, WSL, or `PATH` setup required.
+>   * **Windows `CMD` / PowerShell CLI**: Includes **`centatom-cli.exe`** in the same folder for running all CLI subcommands in Windows `CMD` (`centatom-cli.exe run --fasta ...`).
 > * **📁 Source Code `.ZIP` Archive (Linux / macOS / Windows Python)**: [**👉 Download Source Code `.ZIP`**](https://github.com/CongyangY/CentAtom/archive/refs/heads/main.zip) *(or clone via `git clone` / install via `conda` & `pip` below).*
 
 ---
