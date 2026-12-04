@@ -1,0 +1,1743 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CentAtom Desktop Studio</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --sidebar: #f1f5f9;
+      --fg: #0f172a;
+      --muted: #64748b;
+      --border: #cbd5e1;
+      --card-border: #e2e8f0;
+      --primary: #1d4ed8;
+      --primary-fg: #ffffff;
+      --secondary: #e2e8f0;
+      --secondary-fg: #1e293b;
+      --success: #16a34a;
+      --warning: #d97706;
+      --danger: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    .container { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .row-between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .font-arial { font-family: Arial, Helvetica, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .muted { color: var(--muted); }
+    .hidden { display: none !important; }
+
+    button, select, input[type="text"] {
+      font-family: inherit;
+      font-size: 12px;
+    }
+    .input-box {
+      flex: 1;
+      min-width: 160px;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--fg);
+    }
+    .btn {
+      padding: 7px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--sidebar);
+      color: var(--fg);
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: opacity 0.15s, background 0.15s;
+    }
+    .btn:hover { background: var(--secondary); }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+    }
+    .btn-primary:hover { background: #1e40af; }
+    .btn-secondary {
+      background: var(--secondary);
+      color: var(--secondary-fg);
+      border-color: var(--border);
+    }
+    .btn-run {
+      padding: 10px 28px;
+      font-size: 14px;
+      font-weight: 700;
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .seg-group {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      background: var(--sidebar);
+      padding: 3px;
+      border-radius: 9px;
+      gap: 2px;
+    }
+    .seg-group.lang-box { border: 2px solid var(--primary); }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 5px 12px;
+      border-radius: 6px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .seg-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    .grid-single-io {
+      display: grid;
+      grid-template-columns: 7fr 5fr;
+      gap: 12px;
+    }
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .step-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 780px) {
+      .grid-single-io { grid-template-columns: 1fr; }
+      .metrics-grid, .step-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .metric-tile {
+      background: var(--sidebar);
+      border: 1px solid var(--card-border);
+      border-radius: 9px;
+      padding: 9px 11px;
+    }
+    .metric-val { font-size: 16px; font-weight: 700; margin-top: 2px; }
+    .prog-track {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--sidebar);
+      border: 1px solid var(--card-border);
+      overflow: hidden;
+    }
+    .prog-fill {
+      height: 100%;
+      background: var(--primary);
+      transition: width 0.25s ease;
+    }
+    .step-pill {
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+    }
+    .step-pill.done { border-color: var(--primary); background: var(--sidebar); }
+    .step-pill.run { border: 2px solid var(--primary); background: var(--sidebar); }
+
+    .cohort-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      max-height: 185px;
+      overflow-y: auto;
+    }
+    .cohort-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 11px;
+      border-bottom: 1px solid var(--card-border);
+      gap: 8px;
+    }
+    .cohort-row:last-child { border-bottom: none; }
+
+    .pal-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .pal-chip.active {
+      border: 2px solid var(--primary);
+      background: var(--sidebar);
+      font-weight: 700;
+    }
+    .dot { width: 9px; height: 9px; border-radius: 999px; display: inline-block; }
+
+    .stream-1col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+    .stream-2col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 520px) {
+      .stream-2col { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    .svg-frame {
+      border: 1px solid var(--card-border);
+      border-radius: 9px;
+      background: #ffffff;
+      overflow: hidden;
+    }
+    .svg-draggable { cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; }
+    .svg-draggable:hover { outline: 1.5px dashed rgba(37, 99, 235, 0.65); outline-offset: 3px; }
+    .svg-dragging { cursor: grabbing !important; outline: 1.5px solid rgba(37, 99, 235, 0.95) !important; outline-offset: 3px; }
+
+    .q-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      border: 2px solid var(--primary);
+      background: transparent;
+      color: var(--primary);
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .q-btn:hover { background: var(--primary); color: #ffffff; }
+    .help-box {
+      border-left: 4px solid var(--primary);
+      background: var(--sidebar);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-size: 12px;
+    }
+    .exp-menu {
+      position: absolute;
+      right: 0;
+      top: 100%;
+      margin-top: 4px;
+      width: 190px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      box-shadow: 0 8px 22px rgba(15, 23, 42, 0.14);
+      z-index: 40;
+      padding: 4px 0;
+    }
+    .exp-item {
+      width: 100%;
+      border: none;
+      background: transparent;
+      padding: 7px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      text-align: left;
+    }
+    .exp-item:hover { background: var(--sidebar); }
+
+    .floating-editor {
+      position: fixed;
+      z-index: 9999;
+      background: var(--card);
+      border: 2px solid var(--primary);
+      border-radius: 11px;
+      padding: 8px 10px;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.2);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 310px;
+      max-width: 92vw;
+    }
+    table.sum-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+    table.sum-tbl th, table.sum-tbl td {
+      padding: 7px 11px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    table.sum-tbl th { background: var(--sidebar); color: var(--muted); text-align: left; }
+  </style>
+</head>
+<body>
+
+  <!-- Browser Fallback File/Folder Inputs (used only if native OS dialog endpoint is unreachable) -->
+  <input id="picker-single-file" type="file" accept=".fa,.fasta,.fna,.fas,.gz" class="hidden" onchange="onFallbackSingleFile(this)" />
+  <input id="picker-single-folder" type="file" webkitdirectory directory class="hidden" onchange="onFallbackSingleFolder(this)" />
+  <input id="picker-multi-files" type="file" multiple accept=".fa,.fasta,.fna,.fas,.gz" class="hidden" onchange="onFallbackMultiFiles(this)" />
+  <input id="picker-multi-folder" type="file" webkitdirectory directory multiple class="hidden" onchange="onFallbackMultiFolder(this)" />
+
+  <!-- Floating In-Place Arial Label Editor (Zero Scroll Jump!) -->
+  <div id="floating-editor" class="floating-editor hidden">
+    <strong style="color:var(--primary);white-space:nowrap;" data-i18n="lblEditTxt">✏️ Text:</strong>
+    <input id="floating-editor-input" type="text" class="input-box font-arial" onkeydown="if(event.key==='Enter'){event.preventDefault();saveInlineText();}else if(event.key==='Escape'){closeInlineEditor();}" />
+    <button type="button" class="btn btn-primary" onclick="saveInlineText()" data-i18n="btnApply">Apply</button>
+    <button type="button" class="btn" onclick="closeInlineEditor()">✕</button>
+  </div>
+
+  <div class="container">
+
+    <!-- ================= 1. TOP HEADER ================= -->
+    <header class="card row-between">
+      <div class="row" style="gap:11px;">
+        <div class="font-arial" style="width:36px;height:36px;border-radius:9px;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;">
+          CA
+        </div>
+        <div>
+          <div class="row" style="gap:7px;">
+            <strong style="font-size:16px;" data-i18n="appTitle">CentAtom</strong>
+            <span id="ver-badge" class="mono" style="padding:2px 8px;border-radius:999px;background:var(--sidebar);font-size:11px;">v1.0.0</span>
+          </div>
+          <div class="muted" style="font-size:12px;" data-i18n="appSub">Whole-chromosome centromere localization &amp; pangenome visual studio</div>
+        </div>
+      </div>
+
+      <div class="row" style="gap:10px;">
+        <span class="row" style="padding:5px 10px;border-radius:7px;border:1px solid var(--border);background:var(--sidebar);font-size:12px;">
+          <i id="mm2-dot" class="dot" style="background:var(--success);"></i>
+          <span id="mm2-status-txt" data-i18n="mm2Ready">minimap2 Ready</span>
+        </span>
+
+        <div class="seg-group lang-box">
+          <button id="lang-en" type="button" class="seg-btn active" onclick="setLang('en')">English</button>
+          <button id="lang-zh" type="button" class="seg-btn" onclick="setLang('zh')">中文</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ================= 2. MINIMALIST INPUT + CPU + RUN CARD ================= -->
+    <section class="card" style="display:flex;flex-direction:column;gap:14px;">
+      <div class="row-between">
+        <div class="seg-group">
+          <button id="mode-single" type="button" class="seg-btn active" onclick="setMode('single')" data-i18n="modeSingle">🧬 Single Species</button>
+          <button id="mode-cross" type="button" class="seg-btn" onclick="setMode('cross')" data-i18n="modeCross">🌿 Cross-Species / Pangenome</button>
+        </div>
+        <span id="mode-hint" class="muted" style="font-size:12px;" data-i18n="modeSingleHint">
+          Analyze a single genome FASTA (.fa / .fna / .fa.gz) from end to end.
+        </span>
+      </div>
+
+      <!-- Single-Species Input -->
+      <div id="box-single" class="grid-single-io">
+        <div style="display:flex;flex-direction:column;gap:5px;">
+          <label style="font-weight:600;font-size:12px;" data-i18n="lblGenomeFasta">Genome FASTA File</label>
+          <div class="row" style="flex-wrap:nowrap;">
+            <input id="single-fasta" type="text" class="input-box mono" value="" placeholder="Select .fa / .fna / .fa.gz..." />
+            <button type="button" class="btn" onclick="pickSingleFile()" data-i18n="btnSelectFile">📂 Select File...</button>
+            <button type="button" class="btn" onclick="pickSingleFolder()" data-i18n="btnFromFolder">📁 Folder...</button>
+          </div>
+          <span class="muted" style="font-size:11.5px;" data-i18n="subGenomeFasta">Browse folders to select a FASTA (.fa / .fna / .fa.gz), or pick a folder to auto-locate assembly files.</span>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:5px;">
+          <label style="font-weight:600;font-size:12px;" data-i18n="lblOutDir">Output Folder</label>
+          <div class="row" style="flex-wrap:nowrap;">
+            <input id="out-dir-single" type="text" class="input-box mono" value="" />
+            <button type="button" class="btn" onclick="pickOutputFolder('out-dir-single')" data-i18n="btnChooseFolder">📁 Choose Folder...</button>
+          </div>
+          <span class="muted" style="font-size:11.5px;" data-i18n="subOutDir">Opens system folder dialog to choose where BED, Excel, and figures are saved.</span>
+        </div>
+      </div>
+
+      <!-- Cross-Species Multi-FASTA Input -->
+      <div id="box-cross" class="hidden" style="display:flex;flex-direction:column;gap:9px;">
+        <div class="row-between">
+          <label style="font-weight:600;font-size:12px;" data-i18n="lblCrossList">Input Genomes / Accessions (Batch import multiple files or an entire folder)</label>
+          <div class="row">
+            <button type="button" class="btn btn-primary" onclick="pickMultiFiles()" data-i18n="btnBatchFiles">📂 Select Multiple Files...</button>
+            <button type="button" class="btn btn-secondary" onclick="pickMultiFolder()" data-i18n="btnBatchFolder">📁 Import Entire Folder...</button>
+            <button type="button" class="btn" onclick="clearCrossGenomes()" data-i18n="btnClearList">Clear</button>
+          </div>
+        </div>
+
+        <div id="cross-list" class="cohort-box"></div>
+
+        <div class="row-between">
+          <span class="muted" style="font-size:11.5px;" data-i18n="subCrossList">Hold Ctrl/Cmd or Shift in the file dialog to import dozens of FASTAs at once. ★ marks reference.</span>
+          <div class="row" style="flex-wrap:nowrap;min-width:300px;flex:1;max-width:460px;">
+            <strong class="muted" style="white-space:nowrap;font-size:12px;" data-i18n="lblOutDirShort">Output Folder:</strong>
+            <input id="out-dir-cross" type="text" class="input-box mono" value="" />
+            <button type="button" class="btn" onclick="pickOutputFolder('out-dir-cross')" data-i18n="btnChooseFolder">📁 Choose Folder...</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- CPU Hardware-Capped Slider + RUN -->
+      <div class="row-between" style="padding-top:11px;border-top:1px solid var(--card-border);">
+        <div style="flex:1;min-width:240px;display:flex;flex-direction:column;gap:5px;">
+          <div class="row-between">
+            <div>
+              <strong style="font-size:12px;" data-i18n="lblCpuSelect">CPU Cores to Use</strong>
+              <span id="cpu-cap-note" class="muted" style="font-size:12px;margin-left:6px;"></span>
+            </div>
+            <span id="cpu-selected-badge" class="mono" style="font-weight:700;color:var(--primary);font-size:12px;"></span>
+          </div>
+          <div class="row" style="flex-wrap:nowrap;gap:12px;">
+            <input id="cpu-slider" type="range" min="1" max="8" value="4" oninput="onCpuSliderChange()" style="flex:1;accent-color:var(--primary);cursor:pointer;" />
+            <div id="cpu-slot-pills" class="row" style="gap:3px;"></div>
+          </div>
+        </div>
+
+        <div class="row">
+          <button id="btn-run" type="button" class="btn btn-primary btn-run" onclick="startPipelineRun()">
+            <span>▶</span>
+            <span data-i18n="btnRun">Run</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="error-banner" class="hidden" style="padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:var(--danger);font-weight:600;font-size:12px;"></div>
+    </section>
+
+    <!-- ================= 3. LIVE RUNTIME TELEMETRY & STEP PROGRESS ================= -->
+    <section class="card" style="display:flex;flex-direction:column;gap:11px;">
+      <div class="metrics-grid">
+        <div class="metric-tile">
+          <div class="row-between muted" style="font-size:12px;">
+            <span data-i18n="metProgress">Overall Progress</span>
+            <i id="run-dot" class="dot" style="background:var(--success);"></i>
+          </div>
+          <div id="met-pct" class="metric-val mono">100%</div>
+        </div>
+
+        <div class="metric-tile">
+          <div class="muted" style="font-size:12px;" data-i18n="metElapsed">Elapsed Time</div>
+          <div id="met-time" class="metric-val mono">00:00.0</div>
+        </div>
+
+        <div class="metric-tile">
+          <div class="row-between muted" style="font-size:12px;">
+            <span data-i18n="metCpu">CPU Usage</span>
+            <span id="met-cpu-bars" style="display:inline-flex;align-items:flex-end;gap:2px;height:12px;"></span>
+          </div>
+          <div id="met-cpu" class="metric-val mono" style="color:var(--primary);">6%</div>
+        </div>
+
+        <div class="metric-tile">
+          <div class="muted" style="font-size:12px;" data-i18n="metRam">Memory (RAM)</div>
+          <div id="met-ram" class="metric-val mono">0.28 GB</div>
+        </div>
+      </div>
+
+      <div class="prog-track">
+        <div id="main-prog-bar" class="prog-fill" style="width:100%;"></div>
+      </div>
+
+      <div id="step-grid" class="step-grid"></div>
+    </section>
+
+    <!-- ================= 4. PALETTE BAR, COORDINATE TABLE & CONTINUOUS FIGURE STREAM ================= -->
+    <section style="display:flex;flex-direction:column;gap:12px;">
+      <div class="card row-between">
+        <div style="flex:1;min-width:260px;display:flex;flex-direction:column;gap:7px;">
+          <div class="row">
+            <strong style="font-size:12px;" data-i18n="lblPaletteBar">🎨 Color Palette (click to recolor all figures, or set per figure):</strong>
+            <span id="toast-banner" style="color:var(--primary);font-weight:700;font-size:12px;"></span>
+          </div>
+          <div id="palette-chips" class="row" style="gap:6px;"></div>
+        </div>
+
+        <div class="row">
+          <div class="seg-group">
+            <button id="layout-1col" type="button" class="seg-btn active" onclick="setGridCols(1)" data-i18n="btnLayout1">▤ 1-Col Large</button>
+            <button id="layout-2col" type="button" class="seg-btn" onclick="setGridCols(2)" data-i18n="btnLayout2">⊞ 2-Col Grid</button>
+          </div>
+          <button type="button" class="btn" onclick="toggleSummaryTable()" data-i18n="btnToggleTable">📊 Coordinates Table</button>
+          <button type="button" class="btn" onclick="openOutputFolder()" data-i18n="btnOpenOut">📂 Open Output</button>
+        </div>
+      </div>
+
+      <!-- Collapsible Coordinate Summary Table -->
+      <div id="summary-table-card" class="card hidden" style="padding:0;overflow:hidden;">
+        <div class="row-between" style="padding:10px 14px;background:var(--sidebar);border-bottom:1px solid var(--border);">
+          <strong style="font-size:12px;" data-i18n="tblTitle">Inferred Centromere Coordinates &amp; Repeat Summary</strong>
+          <a href="/api/download_xlsx" class="btn btn-primary" style="text-decoration:none;" data-i18n="btnExportBedXlsx">Export .XLSX</a>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="sum-tbl">
+            <thead>
+              <tr>
+                <th data-i18n="colSample">Genome / Chrom</th>
+                <th style="text-align:right;" data-i18n="colChrLen">Chrom Length</th>
+                <th style="text-align:right;" data-i18n="colCentSpan">Centromere Interval</th>
+                <th style="text-align:right;" data-i18n="colCoreSize">Core Size</th>
+                <th data-i18n="colArch">SAT / REP Composition</th>
+                <th style="text-align:right;">Median dJC</th>
+              </tr>
+            </thead>
+            <tbody id="sum-tbody" class="mono"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="row-between muted" style="padding:0 4px;font-size:12px;">
+        <span data-i18n="dragGuide">💡 Interactive Arial Vector Canvas: Drag ANY title, axis label, legend, or callout freely across the entire plot · Double-click any text to edit in place!</span>
+        <span id="fig-count-lbl" class="mono" style="font-weight:700;"></span>
+      </div>
+
+      <!-- Continuous Multi-Figure Stream -->
+      <div id="figure-stream" class="stream-1col"></div>
+    </section>
+
+  </div>
+
+  <script>
+    // ================= PALETTES & BILINGUAL DICTIONARY =================
+    const PALETTES = {
+      nar:     { label_en: "NAR Classic", label_zh: "NAR 经典蓝橙", sat: "#1d4ed8", sat2: "#0284c7", rep: "#ea580c", rep2: "#0d9488", truth: "#fde68a", accent: "#be123c" },
+      npg:     { label_en: "Nature (NPG)", label_zh: "Nature 期刊配色", sat: "#3c5488", sat2: "#4dbbd5", rep: "#e64b35", rep2: "#00a087", truth: "#fef08a", accent: "#8491b4" },
+      science: { label_en: "Science (AAAS)", label_zh: "Science 期刊配色", sat: "#3b4992", sat2: "#008280", rep: "#ee0000", rep2: "#631879", truth: "#fde68a", accent: "#bb0021" },
+      cell:    { label_en: "Cell Vivid", label_zh: "Cell 鲜明紫金", sat: "#6d28d9", sat2: "#0284c7", rep: "#d97706", rep2: "#059669", truth: "#fef3c7", accent: "#e11d48" },
+      lancet:  { label_en: "Lancet Clinical", label_zh: "Lancet 沉稳蓝红", sat: "#00468b", sat2: "#42b540", rep: "#ed0000", rep2: "#925e9f", truth: "#e0f2fe", accent: "#ad002a" },
+      okabe:   { label_en: "Okabe-Ito Safe", label_zh: "色盲友好配色", sat: "#0072b2", sat2: "#56b4e9", rep: "#d55e00", rep2: "#009e73", truth: "#f0e442", accent: "#cc79a7" },
+      emerald: { label_en: "Botanical Green", label_zh: "植物基因组森绿", sat: "#065f46", sat2: "#10b981", rep: "#c2410c", rep2: "#4f46e5", truth: "#d1fae5", accent: "#9f1239" },
+      slate:   { label_en: "Warm Earth & Slate", label_zh: "岩灰暖褐学术风", sat: "#334155", sat2: "#64748b", rep: "#b45309", rep2: "#0f766e", truth: "#fed7aa", accent: "#991b1b" }
+    };
+
+    const I18N = {
+      en: {
+        appTitle: "CentAtom",
+        appSub: "Whole-chromosome centromere localization & pangenome visual studio",
+        mm2Ready: "minimap2 Ready",
+        mm2Missing: "minimap2 Not Found",
+        modeSingle: "🧬 Single Species",
+        modeCross: "🌿 Cross-Species / Pangenome",
+        modeSingleHint: "Analyze a single genome FASTA (.fa / .fna / .fa.gz) from end to end.",
+        modeCrossHint: "Compare multiple genomes/accessions to reveal synteny, inversions, and repeat turnover.",
+        lblGenomeFasta: "Genome FASTA File",
+        subGenomeFasta: "Browse folders to select a FASTA (.fa / .fna / .fa.gz), or pick a folder to auto-locate assembly files.",
+        lblOutDir: "Output Folder",
+        lblOutDirShort: "Output Folder:",
+        subOutDir: "Opens system folder dialog to choose where BED, Excel, and figures are saved.",
+        btnSelectFile: "📂 Select File...",
+        btnFromFolder: "📁 Folder...",
+        btnChooseFolder: "📁 Choose Folder...",
+        lblCrossList: "Input Genomes / Accessions (Batch import multiple files or an entire folder)",
+        btnBatchFiles: "📂 Select Multiple Files...",
+        btnBatchFolder: "📁 Import Entire Folder...",
+        btnClearList: "Clear",
+        subCrossList: "Hold Ctrl/Cmd or Shift in the file dialog to import dozens of FASTAs at once. ★ marks reference.",
+        lblCpuSelect: "CPU Cores to Use",
+        cpuCapFmt: "(1 – {max} cores · capped at this computer's hardware max)",
+        cpuSelectedFmt: "{val} / {max} CPUs",
+        btnRun: "Run",
+        btnRunning: "Running...",
+        metProgress: "Overall Progress",
+        metElapsed: "Elapsed Time",
+        metCpu: "CPU Usage",
+        metRam: "Memory (RAM)",
+        st1: "1. Whole-Chrom Locate",
+        st2: "2. De Novo Repeat Lib",
+        st3: "3. Nested Atomization",
+        st4: "4. Render Vector Plots",
+        stWait: "Pending",
+        stRun: "Running...",
+        lblPaletteBar: "🎨 Color Palette (click to recolor all figures, or set per figure):",
+        btnLayout1: "▤ 1-Col Large",
+        btnLayout2: "⊞ 2-Col Grid",
+        btnToggleTable: "📊 Coordinates Table",
+        btnOpenOut: "📂 Open Output",
+        tblTitle: "Inferred Centromere Coordinates & Repeat Summary",
+        btnExportBedXlsx: "Export .XLSX",
+        colSample: "Genome / Chrom",
+        colChrLen: "Chrom Length",
+        colCentSpan: "Centromere Interval",
+        colCoreSize: "Core Size",
+        colArch: "SAT / REP Composition",
+        lblEditTxt: "✏️ Text:",
+        btnApply: "Apply",
+        dragGuide: "💡 Interactive Arial Vector Canvas: Drag ANY title, axis label, legend, or callout freely across the entire plot · Double-click any text to edit in place!",
+        figCountFmt: "Showing {n} interactive figures",
+        btnReset: "↺ Reset",
+        btnExport: "Export ▾",
+        helpTitle: "How to Read This Figure",
+        palGlobalOpt: "Global Palette",
+        msgExportedFmt: "Exported {fmt} ({file}) — Arial editable text & elements preserved!",
+        msgImportedN: "Imported {n} FASTA file(s)",
+        msgOutFolderSet: "Output folder set to: {dir}",
+        emptyCrossHint: "No genomes in list yet. Click '📂 Select Multiple Files...' or '📁 Import Entire Folder...' above."
+      },
+      zh: {
+        appTitle: "CentAtom",
+        appSub: "免注释全染色体着丝粒定位与跨物种泛着丝粒可视化工作台",
+        mm2Ready: "内置 minimap2 已就绪",
+        mm2Missing: "未检测到 minimap2",
+        modeSingle: "🧬 单物种分析",
+        modeCross: "🌿 跨物种 / 泛基因组分析",
+        modeSingleHint: "输入单个基因组 FASTA (.fa / .fna / .fa.gz)，一键完成全长定位、拆解与全套出图。",
+        modeCrossHint: "一次批量导入多个基因组文件或整个数据文件夹，绘制共线性、倒位与重复周转图谱。",
+        lblGenomeFasta: "输入基因组 FASTA 文件",
+        subGenomeFasta: "点击按钮弹出系统文件夹窗口寻找 FASTA 数据，也可直接选文件夹自动识别序列文件。",
+        lblOutDir: "结果输出文件夹",
+        lblOutDirShort: "输出文件夹:",
+        subOutDir: "点击弹出系统文件夹窗口，选择保存 BED 坐标表、Excel 与矢量图的目录。",
+        btnSelectFile: "📂 选择文件...",
+        btnFromFolder: "📁 从文件夹找...",
+        btnChooseFolder: "📁 选择文件夹...",
+        lblCrossList: "输入多基因组数据列表（支持一次框选导入多个文件，或直接导入整个文件夹）",
+        btnBatchFiles: "📂 批量选择多个文件...",
+        btnBatchFolder: "📁 一次导入整个文件夹...",
+        btnClearList: "清空",
+        subCrossList: "在弹出的文件夹窗口中按住 Ctrl/Command 或 Shift 可一次多选几十个基因组导入；★ 为参考系。",
+        lblCpuSelect: "指定 CPU 核心数",
+        cpuCapFmt: "（可选 1 – {max} 核 · 已自动锁定本机最高可用 CPU 上限）",
+        cpuSelectedFmt: "{val} / {max} 核",
+        btnRun: "开始运行 (Run)",
+        btnRunning: "运行中...",
+        metProgress: "总体进度",
+        metElapsed: "消耗时间",
+        metCpu: "CPU 占用率",
+        metRam: "内存占用",
+        st1: "1. 全染色体定位精修",
+        st2: "2. 从头构建重复库",
+        st3: "3. 嵌套零重叠拆解",
+        st4: "4. 连续生成矢量图",
+        stWait: "等待中",
+        stRun: "进行中...",
+        lblPaletteBar: "🎨 全局配色方案（点击一键切换所有配图颜色，也可在单张图右上角独立配色）：",
+        btnLayout1: "▤ 单列大图",
+        btnLayout2: "⊞ 双列并排",
+        btnToggleTable: "📊 查看坐标总表",
+        btnOpenOut: "📂 打开输出目录",
+        tblTitle: "着丝粒精确定位坐标与序列组成汇总表",
+        btnExportBedXlsx: "导出 .XLSX",
+        colSample: "物种 / 染色体",
+        colChrLen: "染色体全长",
+        colCentSpan: "着丝粒物理区间",
+        colCoreSize: "核心区长度",
+        colArch: "SAT / REP 组成占比",
+        lblEditTxt: "✏️ 改字:",
+        btnApply: "确定",
+        dragGuide: "💡 100% Arial 可编辑矢量画布：鼠标按住任意标题、坐标轴、图例或标注框可在全图范围内自由拖拽 · 双击文字原地改字（方框自动包住文字）！",
+        figCountFmt: "已连续生成 {n} 张交互式矢量图",
+        btnReset: "↺ 复位",
+        btnExport: "导出 ▾",
+        helpTitle: "如何解读这张图？",
+        palGlobalOpt: "跟随全局配色",
+        msgExportedFmt: "已导出 {fmt} ({file}) —— Arial 文字与图形元素均可独立编辑！",
+        msgImportedN: "已导入 {n} 个 FASTA 序列文件",
+        msgOutFolderSet: "输出目录已设为: {dir}",
+        emptyCrossHint: "列表为空，请点击上方「📂 批量选择多个文件...」或「📁 一次导入整个文件夹...」添加数据。"
+      }
+    };
+
+    const FIGURES = [
+      { id: "dual_scan", stepUnlock: 1, crossOnly: false, title_en: "Figure 1 · Whole-Chromosome Dual-Signal Localization Scan", title_zh: "图 1 · 全染色体双信号着丝粒定位扫描图", guide_en: "Gray spikes show raw 15-mer redundancy across the chromosome (including arm microsatellites). The bold colored curve shows CentAtom's centromere-specific signal, and dashed vertical lines mark the refined centromere boundaries.", guide_zh: "灰色细峰表示整条染色体上的原始 15-mer 冗余度（含臂微卫星干扰）；彩色主曲线展示 CentAtom 的着丝粒特异信号，两侧竖直虚线即为自动精修的着丝粒物理边界。" },
+      { id: "locus_portrait", stepUnlock: 2, crossOnly: false, title_en: "Figure 2 · Single-Locus Self-Similarity Heatmap & Structural Portrait", title_zh: "图 2 · 单位点自相似热图与精细结构画像", guide_en: "Top triangle: k-mer self-similarity blocks across the candidate region. Middle track: changepoint step fit and non-overlapping repeat barcode. Bottom curve: Jukes–Cantor sequence divergence (dJC), where dips pinpoint young homogenized cores.", guide_zh: "上方三角形为窗口 k-mer 自相似热图；中部为三段变点台阶拟合与零重叠物理条形码；底部 dJC 曲线下凹处指示年轻的同质化核心区。" },
+      { id: "spacing_spec", stepUnlock: 2, crossOnly: false, title_en: "Figure 3 · Canonical 12-mer Monomer Periodicity Spectrum", title_zh: "图 3 · 规范 12-mer 串联单体周期谱", guide_en: "Plots nearest canonical 12-mer self-spacings (50–400 bp). Sharp peaks identify the de novo tandem monomer unit length (e.g., 178 bp, 155 bp, 91 bp) and dimeric harmonics, whereas retrotransposon-dominated cores show a flat baseline.", guide_zh: "统计着丝粒内部相同 12-mer 最近邻间距的分布频率。尖锐主峰直接给出从头识别的串联卫星单体长度及二聚体倍频峰；纯逆转座子着丝粒则呈平坦基线。" },
+      { id: "barcodes", stepUnlock: 3, crossOnly: false, title_en: "Figure 4 · Non-Overlapping Physical Repeat Barcodes", title_zh: "图 4 · 碱基级零重叠重复序列物理条形码", guide_en: "Partitions each centromere into strictly disjoint (0-bp overlap) repeat intervals along physical coordinates. Nested retrotransposons ≥500 bp inserted inside satellite arrays are cleanly excised as contrasting islands.", guide_zh: "按真实物理坐标展示零碱基重叠的序列拆解条形码。插入在卫星串联阵列内部的嵌套逆转座子（≥500 bp）被精准切分为独立色块。" },
+      { id: "div_hist", stepUnlock: 3, crossOnly: false, title_en: "Figure 5 · Unnormalized Physical Divergence Spectrum", title_zh: "图 5 · 未归一化物理散度质量谱", guide_en: "Stacks true physical sequence mass (Mb or kb, without percentage normalization) across Jukes–Cantor divergence (dJC) bins. Peaks left of dashed dJC = 0.03 quantify recent satellite amplifications or retrotransposon bursts.", guide_zh: "以真实物理碱基质量（Mb 或 kb，不做百分比归一化）按散度区间堆叠。dJC ≤ 0.03 虚线左侧的高峰直接定量近期卫星扩增或年轻逆转座子爆发。" },
+      { id: "onion_2d", stepUnlock: 4, crossOnly: false, title_en: "Figure 6 · Center-to-Edge Spatial Divergence Gradient ('Onion' Polarity)", title_zh: "图 6 · 中心至边缘二维散度极性图（洋葱圈演化模型）", guide_en: "Tracks sequence divergence from the centromere center (0%) toward left/right flanks (−50% to +50%) separately for satellites (SAT) and retrotransposons (REP). Central valleys indicate active homogenization or central young TE insertion.", guide_zh: "分别追踪串联卫星（SAT）与逆转座子（REP）从着丝粒中心（0%）向两侧边缘（±50%）的散度变化，检验中心同质化与亲着丝粒转座极性。" },
+      { id: "synteny_pan", stepUnlock: 4, crossOnly: true, title_en: "Figure 7 · Cross-Species / Pan-Centromere Synteny & Inversion Map", title_zh: "图 7 · 跨物种/泛着丝粒共线性与倒位重排图谱", guide_en: "Aligns homologous centromeres ordered by UPGMA repeat distance tree. Collinear ribbons mark conserved blocks, crossed ribbons reveal pericentric inversions, and unlinked segments pinpoint lineage-specific insertions.", guide_zh: "按进化树排列同源着丝粒并绘制共线性丝带：顺向丝带代表保守区块，交叉翻转丝带揭示着丝粒倒位，无丝带区指示谱系特异插入或缺失。" },
+      { id: "turnover_mantel", stepUnlock: 4, crossOnly: true, title_en: "Figure 8 · Bidirectional Repeat Turnover Flux & Pairwise Concordance", title_zh: "图 8 · 双向序列周转通量与成对距离一致性检验", guide_en: "Left: Sequence loss (−) and gain (+) per core solved via within-family minimum-cost partial flow. Right: Pairwise distance concordance across homologous centromeres.", guide_zh: "左图展示家族约束最小费用流解出的各核心区序列丢失（−）与净新增（+）通量；右图展示同源着丝粒成对结构距离一致性散点图。" }
+    ];
+
+    // ================= STATE =================
+    let hostMaxCpu = Math.max(1, navigator.hardwareConcurrency || 8);
+    let selectedCpu = Math.max(1, Math.round(hostMaxCpu * 0.75));
+    let lang = "en";
+    let mode = "single";
+    let globalPalette = "nar";
+    let perPlotPalette = {};
+    let gridCols = 1;
+    let openHelpMap = {};
+    let dragOffsets = {};
+    let customTexts = {};
+    let editingTxtKey = null;
+    let editingPlotId = null;
+
+    let crossGenomes = [];
+    let stepStates = [
+      { status: "done", time: "Ready" },
+      { status: "done", time: "Ready" },
+      { status: "done", time: "Ready" },
+      { status: "done", time: "Ready" }
+    ];
+    let unlockedStep = 4;
+    let liveData = null;
+    let pollTimer = null;
+
+    // ================= SYSTEM INITIALIZATION =================
+    async function initStudio() {
+      try {
+        const res = await fetch("/api/system");
+        if (res.ok) {
+          const info = await res.json();
+          hostMaxCpu = Math.max(1, info.max_cpus || hostMaxCpu);
+          selectedCpu = Math.max(1, Math.min(hostMaxCpu, Math.round(hostMaxCpu * 0.75)));
+          document.getElementById("ver-badge").textContent = "v" + (info.version || "1.0.0");
+
+          const mm2Dot = document.getElementById("mm2-dot");
+          const mm2Txt = document.getElementById("mm2-status-txt");
+          if (info.minimap2_ready) {
+            mm2Dot.style.background = "var(--success)";
+            mm2Txt.removeAttribute("data-i18n");
+            mm2Txt.textContent = info.minimap2_version ? `minimap2 (${info.minimap2_version})` : I18N[lang].mm2Ready;
+          } else {
+            mm2Dot.style.background = "var(--danger)";
+            mm2Txt.setAttribute("data-i18n", "mm2Missing");
+          }
+
+          if (info.default_outdir) document.getElementById("out-dir-single").value = info.default_outdir;
+          if (info.default_cross_outdir) document.getElementById("out-dir-cross").value = info.default_cross_outdir;
+          if (info.demo_single_fasta) document.getElementById("single-fasta").value = info.demo_single_fasta;
+          if (info.demo_cross_fastas && info.demo_cross_fastas.length) {
+            crossGenomes = info.demo_cross_fastas.map((f, i) => ({ ...f, ref: i === 0 }));
+          }
+        }
+      } catch (_) {}
+
+      const slider = document.getElementById("cpu-slider");
+      slider.min = 1;
+      slider.max = hostMaxCpu;
+      slider.value = selectedCpu;
+
+      onCpuSliderChange();
+      updateCpuMiniBars(false);
+      renderCrossList();
+      renderStepGrid();
+      renderPaletteBar();
+      renderSummaryTable();
+      renderFigureStream();
+      startStatusPolling(2000);
+    }
+
+    function onCpuSliderChange() {
+      const slider = document.getElementById("cpu-slider");
+      selectedCpu = Math.min(hostMaxCpu, Math.max(1, parseInt(slider.value, 10) || 1));
+      slider.value = selectedCpu;
+      document.getElementById("cpu-cap-note").textContent = I18N[lang].cpuCapFmt.replace("{max}", hostMaxCpu);
+      document.getElementById("cpu-selected-badge").textContent = I18N[lang].cpuSelectedFmt.replace("{val}", selectedCpu).replace("{max}", hostMaxCpu);
+
+      const pillCount = Math.min(hostMaxCpu, 16);
+      const lit = Math.round((selectedCpu / hostMaxCpu) * pillCount);
+      let html = "";
+      for (let i = 0; i < pillCount; i++) {
+        html += `<span style="width:7px;height:15px;border-radius:2px;display:inline-block;background:${i < lit ? 'var(--primary)' : 'var(--border)'}"></span>`;
+      }
+      document.getElementById("cpu-slot-pills").innerHTML = html;
+    }
+
+    // ================= NATIVE DIALOGS WITH FALLBACK =================
+    async function callDialog(dialogMode) {
+      try {
+        const res = await fetch("/api/dialog", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: dialogMode })
+        });
+        if (res.ok) return await res.json();
+      } catch (_) {}
+      return null;
+    }
+
+    async function pickSingleFile() {
+      const data = await callDialog("single_file");
+      if (data && !data.error) {
+        if (data.files && data.files.length) {
+          document.getElementById("single-fasta").value = data.files[0].path;
+          showBannerMsg(I18N[lang].msgImportedN.replace("{n}", 1));
+        }
+        return;
+      }
+      document.getElementById("picker-single-file").click();
+    }
+
+    async function pickSingleFolder() {
+      const data = await callDialog("import_folder");
+      if (data && !data.error) {
+        if (data.files && data.files.length) {
+          document.getElementById("single-fasta").value = data.files[0].path;
+          showBannerMsg(I18N[lang].msgImportedN.replace("{n}", 1));
+        }
+        return;
+      }
+      document.getElementById("picker-single-folder").click();
+    }
+
+    async function pickMultiFiles() {
+      const data = await callDialog("multi_files");
+      if (data && !data.error) {
+        if (data.files && data.files.length) mergeCohortFiles(data.files);
+        return;
+      }
+      document.getElementById("picker-multi-files").click();
+    }
+
+    async function pickMultiFolder() {
+      const data = await callDialog("import_folder");
+      if (data && !data.error) {
+        if (data.files && data.files.length) mergeCohortFiles(data.files);
+        return;
+      }
+      document.getElementById("picker-multi-folder").click();
+    }
+
+    async function pickOutputFolder(inputId) {
+      const data = await callDialog("output_folder");
+      if (data && data.folder) {
+        document.getElementById(inputId).value = data.folder;
+        showBannerMsg(I18N[lang].msgOutFolderSet.replace("{dir}", data.folder));
+      }
+    }
+
+    function mergeCohortFiles(items) {
+      const seen = new Set(crossGenomes.map(g => g.path));
+      let added = 0;
+      items.forEach(item => {
+        if (!seen.has(item.path)) {
+          crossGenomes.push({
+            name: item.name,
+            path: item.path,
+            size: item.size || "",
+            ref: crossGenomes.length === 0 && added === 0
+          });
+          seen.add(item.path);
+          added++;
+        }
+      });
+      if (crossGenomes.length && !crossGenomes.some(g => g.ref)) crossGenomes[0].ref = true;
+      renderCrossList();
+      showBannerMsg(I18N[lang].msgImportedN.replace("{n}", added || items.length));
+    }
+
+    function onFallbackSingleFile(inp) {
+      if (inp.files && inp.files.length) document.getElementById("single-fasta").value = inp.files[0].name;
+    }
+    function onFallbackSingleFolder(inp) {
+      if (inp.files && inp.files.length) document.getElementById("single-fasta").value = inp.files[0].webkitRelativePath || inp.files[0].name;
+    }
+    function onFallbackMultiFiles(inp) {
+      if (inp.files && inp.files.length) {
+        mergeCohortFiles(Array.from(inp.files).map(f => ({ name: f.name, path: f.webkitRelativePath || f.name, size: "" })));
+      }
+    }
+    function onFallbackMultiFolder(inp) {
+      if (inp.files && inp.files.length) {
+        const re = /\.(fa|fasta|fna|fas)(\.gz)?$/i;
+        const matched = Array.from(inp.files).filter(f => re.test(f.name));
+        mergeCohortFiles(matched.map(f => ({ name: f.name, path: f.webkitRelativePath || f.name, size: "" })));
+      }
+    }
+
+    function clearCrossGenomes() { crossGenomes = []; renderCrossList(); }
+    function setCrossRef(idx) { crossGenomes.forEach((g, i) => { g.ref = (i === idx); }); renderCrossList(); }
+    function removeCrossGenome(idx) {
+      const wasRef = crossGenomes[idx]?.ref;
+      crossGenomes.splice(idx, 1);
+      if (wasRef && crossGenomes.length) crossGenomes[0].ref = true;
+      renderCrossList();
+    }
+
+    function renderCrossList() {
+      const box = document.getElementById("cross-list");
+      if (!crossGenomes.length) {
+        box.innerHTML = `<div class="muted" style="padding:14px;text-align:center;">${I18N[lang].emptyCrossHint}</div>`;
+        return;
+      }
+      box.innerHTML = crossGenomes.map((g, i) => `
+        <div class="cohort-row">
+          <div class="row" style="overflow:hidden;flex:1;flex-wrap:nowrap;">
+            <button type="button" onclick="setCrossRef(${i})" style="border:none;background:transparent;cursor:pointer;font-size:15px;color:${g.ref ? '#f59e0b' : '#94a3b8'};">★</button>
+            <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${g.path}</span>
+            ${g.size ? `<span class="muted mono">(${g.size})</span>` : ""}
+          </div>
+          <button type="button" onclick="removeCrossGenome(${i})" style="border:none;background:transparent;cursor:pointer;color:var(--muted);">✕</button>
+        </div>
+      `).join("");
+    }
+
+    // ================= MODE & LANGUAGE =================
+    function setMode(m) {
+      mode = m;
+      document.getElementById("mode-single").classList.toggle("active", m === "single");
+      document.getElementById("mode-cross").classList.toggle("active", m === "cross");
+      document.getElementById("box-single").classList.toggle("hidden", m !== "single");
+      document.getElementById("box-cross").classList.toggle("hidden", m !== "cross");
+      document.getElementById("mode-hint").textContent = m === "single" ? I18N[lang].modeSingleHint : I18N[lang].modeCrossHint;
+      renderFigureStream();
+    }
+
+    function setLang(l) {
+      lang = l;
+      document.getElementById("lang-en").classList.toggle("active", l === "en");
+      document.getElementById("lang-zh").classList.toggle("active", l === "zh");
+      document.querySelectorAll("[data-i18n]").forEach(el => {
+        const k = el.getAttribute("data-i18n");
+        if (I18N[lang][k]) el.textContent = I18N[lang][k];
+      });
+      document.getElementById("mode-hint").textContent = mode === "single" ? I18N[lang].modeSingleHint : I18N[lang].modeCrossHint;
+      onCpuSliderChange();
+      renderCrossList();
+      renderStepGrid();
+      renderPaletteBar();
+      renderFigureStream();
+    }
+
+    // ================= LIVE EXECUTION & TELEMETRY POLLING =================
+    async function startPipelineRun() {
+      const errEl = document.getElementById("error-banner");
+      errEl.classList.add("hidden");
+
+      const payload = {
+        mode,
+        threads: selectedCpu,
+        fasta: document.getElementById("single-fasta").value.trim(),
+        fastas: crossGenomes.map(g => g.path),
+        ref_fasta: (crossGenomes.find(g => g.ref) || crossGenomes[0] || {}).path || "",
+        outdir: mode === "single"
+          ? document.getElementById("out-dir-single").value.trim()
+          : document.getElementById("out-dir-cross").value.trim()
+      };
+
+      try {
+        const res = await fetch("/api/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+          errEl.textContent = data.error || "Failed to start pipeline.";
+          errEl.classList.remove("hidden");
+          return;
+        }
+        unlockedStep = 0;
+        renderFigureStream();
+        startStatusPolling(420);
+      } catch (e) {
+        errEl.textContent = String(e);
+        errEl.classList.remove("hidden");
+      }
+    }
+
+    function startStatusPolling(ms) {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(pollStatusOnce, ms);
+    }
+
+    async function pollStatusOnce() {
+      try {
+        const res = await fetch("/api/status");
+        if (!res.ok) return;
+        const st = await res.json();
+
+        const mins = String(Math.floor(st.elapsed_sec / 60)).padStart(2, "0");
+        const secs = (st.elapsed_sec % 60).toFixed(1).padStart(4, "0");
+        document.getElementById("met-time").textContent = `${mins}:${secs}`;
+        document.getElementById("met-cpu").textContent = `${st.cpu_pct}%`;
+        document.getElementById("met-ram").textContent = `${st.ram_gb.toFixed(2)} GB`;
+        updateCpuMiniBars(st.running);
+
+        const btnSpan = document.querySelector("#btn-run [data-i18n='btnRun']");
+        if (st.running) {
+          btnSpan.textContent = I18N[lang].btnRunning;
+          document.getElementById("run-dot").style.background = "var(--warning)";
+          document.getElementById("met-pct").textContent = `${st.overall_pct}%`;
+          document.getElementById("main-prog-bar").style.width = `${st.overall_pct}%`;
+          stepStates = st.step_states;
+          renderStepGrid();
+        } else {
+          btnSpan.textContent = I18N[lang].btnRun;
+          document.getElementById("run-dot").style.background = st.error ? "var(--danger)" : "var(--success)";
+          if (st.overall_pct > 0) {
+            document.getElementById("met-pct").textContent = `${st.overall_pct}%`;
+            document.getElementById("main-prog-bar").style.width = `${st.overall_pct}%`;
+            stepStates = st.step_states;
+            renderStepGrid();
+          }
+          if (st.error) {
+            const errEl = document.getElementById("error-banner");
+            errEl.textContent = st.error;
+            errEl.classList.remove("hidden");
+          }
+          startStatusPolling(2000);
+        }
+
+        if (st.payload) {
+          const changed = unlockedStep !== st.unlocked_step || !liveData || st.overall_pct === 100;
+          liveData = st.payload;
+          unlockedStep = st.unlocked_step || 4;
+          if (changed) {
+            renderSummaryTable();
+            renderFigureStream();
+          }
+        }
+      } catch (_) {}
+    }
+
+    function renderStepGrid() {
+      const keys = ["st1", "st2", "st3", "st4"];
+      document.getElementById("step-grid").innerHTML = stepStates.map((st, i) => {
+        const cls = st.status === "done" ? "step-pill done" : (st.status === "run" ? "step-pill run" : "step-pill");
+        const right = st.status === "done"
+          ? `<span class="mono" style="color:var(--success);font-weight:700;">✓ ${st.time}</span>`
+          : (st.status === "run" ? `<span class="mono" style="color:var(--primary);">${I18N[lang].stRun}</span>` : `<span class="muted">${I18N[lang].stWait}</span>`);
+        return `<div class="${cls}"><strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${I18N[lang][keys[i]]}</strong>${right}</div>`;
+      }).join("");
+    }
+
+    function updateCpuMiniBars(active) {
+      const n = Math.min(8, selectedCpu);
+      let html = "";
+      for (let i = 0; i < n; i++) {
+        const h = active ? (40 + Math.round(Math.random() * 60)) : (20 + (i % 3) * 8);
+        html += `<i style="width:3px;height:${h}%;background:var(--primary);display:inline-block;border-radius:1px;"></i>`;
+      }
+      document.getElementById("met-cpu-bars").innerHTML = html;
+    }
+
+    async function openOutputFolder() {
+      const dir = mode === "single" ? document.getElementById("out-dir-single").value : document.getElementById("out-dir-cross").value;
+      await fetch("/api/open_folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folder: dir })
+      });
+    }
+
+    // ================= PALETTE, LAYOUT & SUMMARY TABLE =================
+    function renderPaletteBar() {
+      document.getElementById("palette-chips").innerHTML = Object.entries(PALETTES).map(([k, p]) => {
+        const active = k === globalPalette ? "pal-chip active" : "pal-chip";
+        return `
+          <button type="button" class="${active}" onclick="setGlobalPalette('${k}')">
+            <span>
+              <i class="dot" style="background:${p.sat}"></i>
+              <i class="dot" style="background:${p.sat2}"></i>
+              <i class="dot" style="background:${p.rep}"></i>
+              <i class="dot" style="background:${p.rep2}"></i>
+            </span>
+            <span>${lang === "en" ? p.label_en : p.label_zh}</span>
+          </button>
+        `;
+      }).join("");
+    }
+
+    function setGlobalPalette(k) {
+      globalPalette = k;
+      renderPaletteBar();
+      getVisibleFigures().forEach(f => renderSingleCardSVG(f.id));
+    }
+
+    function setPlotPalette(plotId, val) {
+      if (val === "global") delete perPlotPalette[plotId];
+      else perPlotPalette[plotId] = val;
+      renderSingleCardSVG(plotId);
+    }
+
+    function setGridCols(cols) {
+      gridCols = cols;
+      document.getElementById("figure-stream").className = cols === 2 ? "stream-2col" : "stream-1col";
+      document.getElementById("layout-1col").classList.toggle("active", cols === 1);
+      document.getElementById("layout-2col").classList.toggle("active", cols === 2);
+    }
+
+    function toggleSummaryTable() {
+      document.getElementById("summary-table-card").classList.toggle("hidden");
+    }
+
+    function renderSummaryTable() {
+      const rows = (liveData && liveData.table_rows && liveData.table_rows.length)
+        ? liveData.table_rows
+        : [
+            { label: "accA / Chr1", chrom_length_mb: 0.520, span_mb: "0.180 – 0.340 Mb", core_size_mb: 0.160, sat_pct: 82.5, rep_pct: 17.5, median_div_jc: 0.028 }
+          ];
+      document.getElementById("sum-tbody").innerHTML = rows.map(r => `
+        <tr>
+          <td style="font-weight:700;">${r.label}</td>
+          <td style="text-align:right;">${r.chrom_length_mb} Mb</td>
+          <td style="text-align:right;color:var(--primary);">${r.span_mb}</td>
+          <td style="text-align:right;">${r.core_size_mb} Mb</td>
+          <td style="font-family:sans-serif;">${r.sat_pct}% SAT · ${r.rep_pct}% REP</td>
+          <td style="text-align:right;">${r.median_div_jc}</td>
+        </tr>
+      `).join("");
+    }
+
+    // ================= CONTINUOUS FIGURE STREAM & AUTO-FIT SVG ENGINE =================
+    function getVisibleFigures() {
+      const multiCore = liveData && liveData.n_cores >= 2;
+      return FIGURES.filter(f => {
+        if (f.crossOnly && mode === "single" && !multiCore) return false;
+        return f.stepUnlock <= unlockedStep;
+      });
+    }
+
+    function renderFigureStream() {
+      const visible = getVisibleFigures();
+      document.getElementById("fig-count-lbl").textContent = I18N[lang].figCountFmt.replace("{n}", visible.length);
+      const stream = document.getElementById("figure-stream");
+      stream.className = gridCols === 2 ? "stream-2col" : "stream-1col";
+
+      stream.innerHTML = visible.map(fig => {
+        const title = lang === "en" ? fig.title_en : fig.title_zh;
+        const guide = lang === "en" ? fig.guide_en : fig.guide_zh;
+        const chosenPal = perPlotPalette[fig.id] || "global";
+        const palOpts = `<option value="global" ${chosenPal === "global" ? "selected" : ""}>${I18N[lang].palGlobalOpt}</option>` +
+          Object.entries(PALETTES).map(([k, p]) => `<option value="${k}" ${chosenPal === k ? "selected" : ""}>${lang === "en" ? p.label_en : p.label_zh}</option>`).join("");
+
+        return `
+          <article class="card" style="display:flex;flex-direction:column;gap:9px;min-width:0;">
+            <div class="row-between">
+              <strong style="font-size:13.5px;">${title}</strong>
+              <div class="row" style="gap:5px;margin-left:auto;">
+                <select onchange="setPlotPalette('${fig.id}', this.value)" class="btn" style="padding:5px 7px;max-width:130px;">${palOpts}</select>
+                <button type="button" class="btn" style="padding:5px 8px;" onclick="resetPlotLayout('${fig.id}')">${I18N[lang].btnReset}</button>
+                <div style="position:relative;">
+                  <button type="button" class="btn btn-secondary" style="padding:5px 9px;" onclick="toggleExportMenu(event, '${fig.id}')">${I18N[lang].btnExport}</button>
+                  <div id="exp-menu-${fig.id}" class="exp-menu hidden">
+                    <button type="button" class="exp-item" onclick="exportFigure('${fig.id}', 'svg')"><strong>SVG</strong><span class="muted">Editable Vector</span></button>
+                    <button type="button" class="exp-item" onclick="exportFigure('${fig.id}', 'pdf')"><strong>PDF</strong><span class="muted">Type-42 Vector</span></button>
+                    <button type="button" class="exp-item" onclick="exportFigure('${fig.id}', 'png')"><strong>PNG</strong><span class="muted">300 DPI High-Res</span></button>
+                    <button type="button" class="exp-item" onclick="exportFigure('${fig.id}', 'tiff')"><strong>TIFF</strong><span class="muted">300 DPI LZW Pub</span></button>
+                  </div>
+                </div>
+                <button type="button" class="q-btn" onclick="toggleHelp('${fig.id}')" title="${I18N[lang].helpTitle}">?</button>
+              </div>
+            </div>
+
+            <div id="help-box-${fig.id}" class="help-box ${openHelpMap[fig.id] ? '' : 'hidden'}">
+              <div class="row-between" style="color:var(--primary);font-weight:700;margin-bottom:3px;">
+                <span>📖 ${I18N[lang].helpTitle}</span>
+                <button type="button" onclick="toggleHelp('${fig.id}')" style="border:none;background:transparent;cursor:pointer;">✕</button>
+              </div>
+              <div>${guide}</div>
+            </div>
+
+            <div class="svg-frame">
+              <svg id="svg-${fig.id}" data-plot-id="${fig.id}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 320" class="font-arial" style="width:100%;height:auto;display:block;background:#ffffff;"></svg>
+            </div>
+          </article>
+        `;
+      }).join("");
+
+      visible.forEach(fig => renderSingleCardSVG(fig.id));
+    }
+
+    function toggleHelp(id) {
+      openHelpMap[id] = !openHelpMap[id];
+      document.getElementById("help-box-" + id)?.classList.toggle("hidden", !openHelpMap[id]);
+    }
+
+    function toggleExportMenu(evt, id) {
+      evt.stopPropagation();
+      document.querySelectorAll("[id^='exp-menu-']").forEach(el => {
+        if (el.id !== "exp-menu-" + id) el.classList.add("hidden");
+      });
+      document.getElementById("exp-menu-" + id)?.classList.toggle("hidden");
+    }
+
+    document.addEventListener("click", evt => {
+      document.querySelectorAll("[id^='exp-menu-']").forEach(el => el.classList.add("hidden"));
+      const ed = document.getElementById("floating-editor");
+      if (!ed.classList.contains("hidden") && !ed.contains(evt.target) && !evt.target.closest("[data-edit-key]")) {
+        closeInlineEditor();
+      }
+    });
+
+    function resetPlotLayout(plotId) {
+      Object.keys(dragOffsets).forEach(k => { if (k.startsWith(plotId + "::")) delete dragOffsets[k]; });
+      renderSingleCardSVG(plotId);
+    }
+
+    function dg(plotId, dragId, baseX, baseY, innerMarkup, txtKey = "", autoFitBox = false) {
+      const key = `${plotId}::${dragId}`;
+      const off = dragOffsets[key] || { x: 0, y: 0 };
+      const tx = (baseX + off.x).toFixed(1);
+      const ty = (baseY + off.y).toFixed(1);
+      const txtAttr = txtKey ? `data-edit-key="${txtKey}"` : "";
+      const boxAttr = autoFitBox ? `data-autofit-box="1"` : "";
+      return `<g class="svg-draggable" data-plot="${plotId}" data-drag-id="${dragId}" data-bx="${baseX}" data-by="${baseY}" ${txtAttr} ${boxAttr} transform="translate(${tx}, ${ty})">${innerMarkup}</g>`;
+    }
+
+    function txt(key, fallback) {
+      const raw = customTexts[key] !== undefined ? customTexts[key] : fallback;
+      return String(raw).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function autoFitSvgBoxes(svg) {
+      svg.querySelectorAll("[data-autofit-box='1']").forEach(g => {
+        const bgRect = g.querySelector("rect.autofit-rect");
+        if (!bgRect) return;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        Array.from(g.children).forEach(child => {
+          if (child === bgRect) return;
+          try {
+            const b = child.getBBox();
+            if (b.width > 0 || b.height > 0) {
+              minX = Math.min(minX, b.x);
+              minY = Math.min(minY, b.y);
+              maxX = Math.max(maxX, b.x + b.width);
+              maxY = Math.max(maxY, b.y + b.height);
+            }
+          } catch (_) {}
+        });
+        if (minX < Infinity) {
+          const padX = 9, padY = 6;
+          bgRect.setAttribute("x", (minX - padX).toFixed(1));
+          bgRect.setAttribute("y", (minY - padY).toFixed(1));
+          bgRect.setAttribute("width", (maxX - minX + padX * 2).toFixed(1));
+          bgRect.setAttribute("height", (maxY - minY + padY * 2).toFixed(1));
+        }
+      });
+    }
+
+    // ================= RENDER ALL 8 REAL / PREVIEW ARIAL VECTOR FIGURES =================
+    function renderSingleCardSVG(plotId) {
+      const svg = document.getElementById("svg-" + plotId);
+      if (!svg) return;
+      const pal = PALETTES[perPlotPalette[plotId] || globalPalette] || PALETTES.nar;
+      let m = "";
+
+      if (plotId === "dual_scan") {
+        const ds = liveData?.dual_scan;
+        let spikes = "", curve = "M 68 250 ";
+        let c0X = 313, c1X = 339, maxMb = "803.5 Mb", midMb = "348.6 Mb", titleDef = "Whole-Chromosome Scan: Wheat Kronos 2A (803.5 Mb)", callDef = "343.7–353.5 Mb (9.8 Mb)";
+        if (ds && ds.xs_mb && ds.xs_mb.length > 2) {
+          const tot = Math.max(ds.chrom_mb, 0.001);
+          c0X = 68 + (ds.core_start_mb / tot) * 576;
+          c1X = Math.max(c0X + 6, 68 + (ds.core_end_mb / tot) * 576);
+          maxMb = `${ds.chrom_mb} Mb`;
+          midMb = `${((ds.core_start_mb + ds.core_end_mb) * 0.5).toFixed(2)} Mb`;
+          titleDef = `Whole-Chromosome Scan: ${ds.locus} (${ds.chrom_mb} Mb)`;
+          callDef = `${ds.core_start_mb}–${ds.core_end_mb} Mb (${ds.mode})`;
+          ds.xs_mb.forEach((xMb, i) => {
+            const x = 68 + (xMb / tot) * 576;
+            const h = ds.redundancy_norm[i] * 172;
+            const sy = 250 - ds.signal_norm[i] * 175;
+            spikes += `<line x1="${x.toFixed(1)}" y1="252" x2="${x.toFixed(1)}" y2="${(252 - h).toFixed(1)}" stroke="#94a3b8" stroke-width="1.35" opacity="0.72"/>`;
+            curve += `${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${sy.toFixed(1)} `;
+          });
+        } else {
+          for (let i = 0; i < 96; i++) {
+            const x = 68 + i * 6.0;
+            const h = (i === 43) ? 168 : (i % 14 === 0 ? 92 : 10 + (Math.sin(i * 1.9) + 1) * 14);
+            spikes += `<line x1="${x}" y1="252" x2="${x}" y2="${252 - h}" stroke="#94a3b8" stroke-width="1.35" opacity="0.72"/>`;
+            const g = Math.exp(-0.5 * Math.pow((i - 43.2) / 2.3, 2));
+            curve += `L ${x.toFixed(1)} ${(250 - g * 172).toFixed(1)} `;
+          }
+        }
+        m = `
+          <rect x="${c0X.toFixed(1)}" y="58" width="${(c1X - c0X).toFixed(1)}" height="194" fill="${pal.truth}" opacity="0.78"/>
+          <line x1="68" y1="252" x2="644" y2="252" stroke="#334155" stroke-width="1.3"/>
+          <line x1="68" y1="58" x2="68" y2="252" stroke="#334155" stroke-width="1.3"/>
+          ${spikes}
+          <path d="${curve}" fill="none" stroke="${pal.rep}" stroke-width="2.4"/>
+          <line x1="${c0X.toFixed(1)}" y1="58" x2="${c0X.toFixed(1)}" y2="252" stroke="${pal.sat}" stroke-dasharray="4,3" stroke-width="1.4"/>
+          <line x1="${c1X.toFixed(1)}" y1="58" x2="${c1X.toFixed(1)}" y2="252" stroke="${pal.sat}" stroke-dasharray="4,3" stroke-width="1.4"/>
+          <text x="68" y="270" font-family="Arial" font-size="11" fill="#334155">0 Mb</text>
+          <text x="${((c0X + c1X) * 0.5 - 18).toFixed(1)}" y="270" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${midMb}</text>
+          <text x="592" y="270" font-family="Arial" font-size="11" fill="#334155">${maxMb}</text>
+          ${dg(plotId, "title", 68, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_ds", titleDef)}</text>`, "t_ds")}
+          ${dg(plotId, "ylab", 22, 210, `<text transform="rotate(-90)" font-family="Arial" font-size="11.5" fill="#1e293b">${txt("y_ds", "Centromere specificity score")}</text>`, "y_ds")}
+          ${dg(plotId, "xlab", 275, 298, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt("x_ds", "Chromosome coordinate (Mb)")}</text>`, "x_ds")}
+          ${dg(plotId, "callout", Math.min(460, c1X + 14), 138, `
+            <rect class="autofit-rect" x="0" y="-16" width="168" height="42" rx="5" fill="#ffffff" stroke="${pal.rep}" stroke-width="1.2"/>
+            <text x="6" y="2" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("c_ds", callDef)}</text>
+            <text x="6" y="18" font-family="Arial" font-size="10.5" fill="${pal.rep}">${ds ? "SNR = " + ds.snr : "CENH3 IoU = 0.873"}</text>
+          `, "c_ds", true)}
+          ${dg(plotId, "legend", 452, 58, `
+            <rect class="autofit-rect" x="0" y="0" width="188" height="56" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>
+            <rect x="8" y="8" width="14" height="8" fill="${pal.truth}"/><text x="28" y="16" font-family="Arial" font-size="10.5" fill="#1e293b">Refined centromere core</text>
+            <line x1="8" y1="28" x2="22" y2="28" stroke="#94a3b8" stroke-width="1.6"/><text x="28" y="32" font-family="Arial" font-size="10.5" fill="#1e293b">Raw 15-mer redundancy</text>
+            <line x1="8" y1="44" x2="22" y2="44" stroke="${pal.rep}" stroke-width="2.2"/><text x="28" y="48" font-family="Arial" font-size="10.5" fill="#1e293b">CentAtom active signal</text>
+          `, "", true)}
+        `;
+      } else if (plotId === "locus_portrait") {
+        const lp = liveData?.locus_portrait;
+        let barRects = "", dPath = "M 180 264 ";
+        const tDef = lp ? `Single-Locus Portrait: ${lp.label} (${lp.start_mb}–${lp.end_mb} Mb)` : "Single-Locus Portrait: Arabidopsis Col-0 CEN4 (Bipartite HOR)";
+        if (lp && lp.segments && lp.segments.length) {
+          lp.segments.forEach(s => {
+            const x = 180 + s.u0 * 344;
+            const w = Math.max(1.5, (s.u1 - s.u0) * 344);
+            const col = s.ch === "SAT" ? pal.sat : pal.rep;
+            barRects += `<rect x="${x.toFixed(1)}" y="200" width="${w.toFixed(1)}" height="20" fill="${col}"/>`;
+          });
+          const maxD = Math.max(...lp.bin_djc, 0.08);
+          lp.bin_djc.forEach((d, idx) => {
+            const x = 180 + (idx / Math.max(1, lp.bin_djc.length - 1)) * 344;
+            const y = 272 - (d / maxD) * 42;
+            dPath += `${idx === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)} `;
+          });
+        } else {
+          for (let i = 0; i < 66; i++) {
+            const col = (i % 10 === 4) ? pal.rep : (i < 33 ? pal.sat : pal.sat2);
+            barRects += `<rect x="${180 + i * 5.2}" y="200" width="4.6" height="20" fill="${col}"/>`;
+          }
+          dPath = "M 180 266 Q 266 234 352 259 Q 438 236 524 268";
+        }
+        m = `
+          <polygon points="72,166 355,42 638,166" fill="#f8fafc" stroke="#94a3b8" stroke-width="1"/>
+          <polygon points="180,166 266,90 352,166" fill="${pal.sat}" opacity="0.38"/>
+          <polygon points="352,166 438,90 524,166" fill="${pal.sat2}" opacity="0.42"/>
+          <polyline points="72,186 180,186 180,172 524,172 524,186 638,186" fill="none" stroke="#0f172a" stroke-width="1.8"/>
+          <line x1="180" y1="76" x2="180" y2="278" stroke="#0f172a" stroke-dasharray="4,3"/>
+          <line x1="524" y1="76" x2="524" y2="278" stroke="#0f172a" stroke-dasharray="4,3"/>
+          <rect x="72" y="200" width="566" height="20" fill="#f1f5f9" stroke="#64748b"/>
+          ${barRects}
+          <path d="${dPath}" fill="none" stroke="${pal.sat}" stroke-width="2.4"/>
+          <line x1="72" y1="278" x2="638" y2="278" stroke="#334155"/>
+          ${dg(plotId, "title", 72, 28, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_lp", tDef)}</text>`, "t_lp")}
+          ${dg(plotId, "sub1", 210, 144, `<text font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("s1_lp", "SAT / Core Block I")}</text>`, "s1_lp")}
+          ${dg(plotId, "sub2", 384, 144, `<text font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("s2_lp", "SAT / Core Block II")}</text>`, "s2_lp")}
+          ${dg(plotId, "xlab", 258, 302, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt("x_lp", "Pericentromeric candidate coordinate")}</text>`, "x_lp")}
+        `;
+      } else if (plotId === "spacing_spec") {
+        const sp = liveData?.spacing;
+        let path = "M 75 252 ";
+        let domBp = sp?.dom_period || 178;
+        let dimBp = sp?.dimer_period || 356;
+        if (sp && sp.lags && sp.lags.length) {
+          sp.lags.forEach((lag, i) => {
+            const x = 75 + ((lag - 50) / 350) * 550;
+            const y = 252 - sp.density[i] * 176;
+            path += `${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)} `;
+          });
+        } else {
+          for (let lag = 50; lag <= 400; lag += 3) {
+            const x = 75 + ((lag - 50) / 350) * 550;
+            const p1 = Math.exp(-0.5 * Math.pow((lag - 178) / 4.5, 2)) * 172;
+            const p2 = Math.exp(-0.5 * Math.pow((lag - 356) / 6.0, 2)) * 82;
+            path += `L ${x.toFixed(1)} ${(252 - p1 - p2 - 3).toFixed(1)} `;
+          }
+        }
+        const pkX = domBp > 0 ? (75 + ((domBp - 50) / 350) * 550) : 276;
+        const dimX = dimBp > 0 ? Math.min(615, 75 + ((dimBp - 50) / 350) * 550) : 556;
+        const domTxt = domBp > 0 ? `Dominant monomer: ${domBp} bp` : "No tandem monomer peak (TE-dominated)";
+        m = `
+          <line x1="75" y1="252" x2="635" y2="252" stroke="#334155" stroke-width="1.3"/>
+          <line x1="75" y1="54" x2="75" y2="252" stroke="#334155" stroke-width="1.3"/>
+          <path d="${path} L 625 252 L 75 252 Z" fill="${pal.sat}" opacity="0.22"/>
+          <path d="${path}" fill="none" stroke="${pal.sat}" stroke-width="2.4"/>
+          <line x1="${pkX.toFixed(1)}" y1="77" x2="${(pkX + 24).toFixed(1)}" y2="77" stroke="${pal.sat}" stroke-dasharray="3,2" stroke-width="1.2"/>
+          <circle cx="${pkX.toFixed(1)}" cy="77" r="3" fill="${pal.sat}"/>
+          <text x="75" y="270" font-family="Arial" font-size="11" fill="#334155">50 bp</text>
+          ${domBp > 0 ? `<text x="${(pkX - 14).toFixed(1)}" y="270" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${domBp} bp</text>` : ""}
+          <text x="588" y="270" font-family="Arial" font-size="11" fill="#334155">400 bp</text>
+          ${dg(plotId, "title", 75, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_sp", "Canonical 12-mer Self-Spacing Monomer Spectrum")}</text>`, "t_sp")}
+          ${dg(plotId, "ylab", 26, 206, `<text transform="rotate(-90)" font-family="Arial" font-size="11.5" fill="#1e293b">${txt("y_sp", "Normalized spacing density")}</text>`, "y_sp")}
+          ${dg(plotId, "pk1", Math.min(430, pkX + 28), 78, `
+            <rect class="autofit-rect" x="0" y="-14" width="180" height="26" rx="4" fill="#ffffff" stroke="${pal.sat}" stroke-width="1.3"/>
+            <text x="4" y="3" font-family="Arial" font-size="11.5" font-weight="bold" fill="${pal.sat}">${txt("p1_sp", domTxt)}</text>
+          `, "p1_sp", true)}
+          ${dimBp > 0 ? dg(plotId, "pk2", dimX, 146, `
+            <rect class="autofit-rect" x="-60" y="-14" width="120" height="24" rx="4" fill="#ffffff" stroke="${pal.sat2}" stroke-width="1.2"/>
+            <text x="0" y="2" text-anchor="middle" font-family="Arial" font-size="11" font-weight="bold" fill="${pal.sat2}">${txt("p2_sp", "2× Dimer (" + dimBp + " bp)")}</text>
+          `, "p2_sp", true) : ""}
+          ${dg(plotId, "xlab", 270, 298, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt("x_sp", "12-mer repeat lag distance (bp)")}</text>`, "x_sp")}
+        `;
+      } else if (plotId === "barcodes") {
+        const tracks = (liveData?.barcodes && liveData.barcodes.length) ? liveData.barcodes : null;
+        let rows = "";
+        const maxLabelMb = liveData?.max_core_mb || 4.0;
+        if (tracks) {
+          const gap = Math.min(38, Math.floor(190 / Math.max(1, tracks.length)));
+          tracks.forEach((tr, r) => {
+            const y = 72 + r * gap;
+            const fullW = Math.max(40, tr.span_frac * 485);
+            rows += dg(plotId, "lbl_" + r, 122, y + 14, `<text text-anchor="end" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("bc_" + r, tr.label)}</text>`, "bc_" + r);
+            rows += `<rect x="134" y="${y}" width="${fullW.toFixed(1)}" height="18" fill="#f1f5f9" stroke="#334155"/>`;
+            tr.segments.forEach(s => {
+              const sx = 134 + s.u0 * 485;
+              const sw = Math.max(1.2, (s.u1 - s.u0) * 485);
+              const col = s.ch === "SAT" ? (s.cls.endsWith("001") ? pal.sat : pal.sat2) : pal.rep;
+              rows += `<rect x="${sx.toFixed(1)}" y="${y}" width="${sw.toFixed(1)}" height="18" fill="${col}"/>`;
+            });
+          });
+        } else {
+          ["Col-0", "Ler-0", "IP-Cat-0", "Cvi-0", "Tanz-1"].forEach((a, r) => {
+            const y = 70 + r * 38;
+            const len = [320, 285, 475, 420, 370][r];
+            rows += dg(plotId, "lbl_" + r, 122, y + 14, `<text text-anchor="end" font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt("bc_" + r, a)}</text>`, "bc_" + r);
+            rows += `<rect x="134" y="${y}" width="${len}" height="19" fill="#f1f5f9" stroke="#334155"/>`;
+            for (let k = 134; k < 134 + len - 8; k += 9) {
+              const c = (k % 36 === 0) ? pal.rep : (k < 290 ? pal.sat : pal.sat2);
+              rows += `<rect x="${k}" y="${y}" width="8" height="19" fill="${c}"/>`;
+            }
+          });
+        }
+        m = `
+          ${rows}
+          <line x1="134" y1="268" x2="625" y2="268" stroke="#334155"/>
+          <text x="134" y="284" font-family="Arial" font-size="10.5" fill="#334155">0.0 Mb</text>
+          <text x="368" y="284" font-family="Arial" font-size="10.5" fill="#334155">${(maxLabelMb * 0.5).toFixed(2)} Mb</text>
+          <text x="585" y="284" font-family="Arial" font-size="10.5" fill="#334155">${maxLabelMb.toFixed(2)} Mb</text>
+          ${dg(plotId, "title", 62, 25, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_bc", "Non-Overlapping Physical Repeat Barcodes (0-bp Overlap)")}</text>`, "t_bc")}
+          ${dg(plotId, "legend", 385, 48, `
+            <rect class="autofit-rect" x="0" y="-12" width="240" height="24" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>
+            <rect x="6" y="-5" width="10" height="10" fill="${pal.sat}"/><text x="20" y="4" font-family="Arial" font-size="10.5" fill="#1e293b">SAT I</text>
+            <rect x="64" y="-5" width="10" height="10" fill="${pal.sat2}"/><text x="78" y="4" font-family="Arial" font-size="10.5" fill="#1e293b">SAT II</text>
+            <rect x="126" y="-5" width="10" height="10" fill="${pal.rep}"/><text x="140" y="4" font-family="Arial" font-size="10.5" fill="#1e293b">Nested REP</text>
+          `, "", true)}
+          ${dg(plotId, "xlab", 295, 304, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt("x_bc", "Physical core coordinate (Mb)")}</text>`, "x_bc")}
+        `;
+      } else if (plotId === "div_hist") {
+        const dh = liveData?.div_hist;
+        const unit = dh?.unit || "Mb";
+        let bars = "";
+        if (dh && dh.sat_bins) {
+          const totals = dh.sat_bins.map((s, i) => s + dh.rep_bins[i]);
+          const maxTot = Math.max(...totals, 1e-6);
+          dh.sat_bins.forEach((s, i) => {
+            const x = 84 + i * 37;
+            const hs = (s / maxTot) * 165;
+            const hr = (dh.rep_bins[i] / maxTot) * 165;
+            bars += `<rect x="${x}" y="${(252 - hs).toFixed(1)}" width="29" height="${hs.toFixed(1)}" fill="${pal.sat}"/>`;
+            bars += `<rect x="${x}" y="${(252 - hs - hr).toFixed(1)}" width="29" height="${hr.toFixed(1)}" fill="${pal.rep}"/>`;
+          });
+        } else {
+          [20, 96, 138, 88, 56, 44, 36, 30, 24, 18, 15, 11, 8, 6].forEach((h, i) => {
+            const x = 84 + i * 37;
+            const h1 = h * 0.62, h2 = h * 0.38;
+            bars += `<rect x="${x}" y="${252 - h1}" width="29" height="${h1}" fill="${pal.rep}"/>`;
+            bars += `<rect x="${x}" y="${252 - h1 - h2}" width="29" height="${h2}" fill="${pal.rep2}"/>`;
+          });
+        }
+        m = `
+          <rect x="84" y="56" width="111" height="196" fill="${pal.truth}" opacity="0.28"/>
+          ${bars}
+          <line x1="195" y1="56" x2="195" y2="252" stroke="#0f172a" stroke-dasharray="4,3" stroke-width="1.4"/>
+          <line x1="84" y1="252" x2="615" y2="252" stroke="#334155" stroke-width="1.3"/>
+          <line x1="84" y1="56" x2="84" y2="252" stroke="#334155" stroke-width="1.3"/>
+          <text x="84" y="270" font-family="Arial" font-size="11" fill="#334155">0.00</text>
+          <text x="183" y="270" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">0.03</text>
+          <text x="568" y="270" font-family="Arial" font-size="11" fill="#334155">0.13+</text>
+          ${dg(plotId, "title", 84, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_dh", "Unnormalized Physical Divergence Spectrum (" + unit + ")")}</text>`, "t_dh")}
+          ${dg(plotId, "ylab", 32, 204, `<text transform="rotate(-90)" font-family="Arial" font-size="11.5" fill="#1e293b">${txt("y_dh", "Physical sequence mass (" + unit + ")")}</text>`, "y_dh")}
+          ${dg(plotId, "burst", 242, 88, `
+            <rect class="autofit-rect" x="0" y="-14" width="204" height="40" rx="4" fill="#ffffff" stroke="${pal.rep}" stroke-width="1.2"/>
+            <text x="6" y="2" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("c_dh", "Young burst zone (dJC ≤ 0.03)")}</text>
+            <text x="6" y="19" font-family="Arial" font-size="10.5" fill="${pal.rep}">${dh ? dh.young_pct + "% of total repeat mass" : "Recent amplification peak"}</text>
+          `, "c_dh", true)}
+          ${dg(plotId, "xlab", 252, 298, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt("x_dh", "Jukes–Cantor sequence divergence (dJC)")}</text>`, "x_dh")}
+        `;
+      } else if (plotId === "onion_2d") {
+        const on = liveData?.onion_2d;
+        let satPath = "M 98 98 Q 352 234 606 102";
+        let repPath = "M 98 168 Q 352 246 606 160";
+        if (on && on.sat_grad) {
+          const vals = [...on.sat_grad, ...on.rep_grad].filter(v => v !== null);
+          const maxV = Math.max(...vals, 0.08);
+          const buildLine = arr => {
+            let d = "";
+            arr.forEach((v, i) => {
+              if (v === null) return;
+              const x = 92 + (i / 19) * 516;
+              const y = 244 - (v / maxV) * 165;
+              d += `${d ? "L" : "M"} ${x.toFixed(1)} ${y.toFixed(1)} `;
+            });
+            return d;
+          };
+          satPath = buildLine(on.sat_grad) || satPath;
+          repPath = buildLine(on.rep_grad) || repPath;
+        }
+        m = `
+          <rect x="285" y="56" width="136" height="194" fill="#f1f5f9"/>
+          <line x1="84" y1="250" x2="620" y2="250" stroke="#334155" stroke-width="1.3"/>
+          <line x1="84" y1="56" x2="84" y2="250" stroke="#334155" stroke-width="1.3"/>
+          <path d="${satPath}" fill="none" stroke="${pal.sat}" stroke-width="2.7"/>
+          <path d="${repPath}" fill="none" stroke="${pal.rep}" stroke-dasharray="6,3" stroke-width="2.4"/>
+          <text x="84" y="270" font-family="Arial" font-size="11" fill="#334155">-50% (Left Flank)</text>
+          <text x="322" y="270" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">0% (Center)</text>
+          <text x="530" y="270" font-family="Arial" font-size="11" fill="#334155">+50% (Right Flank)</text>
+          ${dg(plotId, "title", 84, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_on", "Center-to-Edge Spatial Divergence Gradient (SAT vs. REP)")}</text>`, "t_on")}
+          ${dg(plotId, "ylab", 32, 200, `<text transform="rotate(-90)" font-family="Arial" font-size="11.5" fill="#1e293b">${txt("y_on", "Mean divergence (dJC)")}</text>`, "y_on")}
+          ${dg(plotId, "legend", 412, 66, `
+            <rect class="autofit-rect" x="0" y="0" width="202" height="46" rx="4" fill="#ffffff" stroke="#cbd5e1"/>
+            <line x1="8" y1="15" x2="26" y2="15" stroke="${pal.sat}" stroke-width="2.6"/><text x="32" y="19" font-family="Arial" font-size="10.5" fill="#1e293b">SAT channel profile</text>
+            <line x1="8" y1="32" x2="26" y2="32" stroke="${pal.rep}" stroke-dasharray="5,2" stroke-width="2.5"/><text x="32" y="36" font-family="Arial" font-size="10.5" fill="#1e293b">REP channel profile</text>
+          `, "", true)}
+          ${dg(plotId, "xlab", 256, 298, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt("x_on", "Normalized centromere position (%)")}</text>`, "x_on")}
+        `;
+      } else if (plotId === "synteny_pan") {
+        // Non-overlapping lanes: Tree x=18..54 | Left-aligned Labels x=64..174 | Tracks x>=186
+        const sy = liveData?.synteny;
+        if (sy && sy.tracks && sy.tracks.length >= 2) {
+          const nT = sy.tracks.length;
+          const gap = Math.min(68, Math.floor(180 / Math.max(1, nT - 1)));
+          let treeSvg = "", ribSvg = "", trkSvg = "";
+          const ys = sy.tracks.map((_, i) => 76 + i * gap);
+          for (let i = 0; i < ys.length - 1; i++) {
+            treeSvg += `<polyline points="54,${ys[i] + 9} ${32 - i * 6},${ys[i] + 9} ${32 - i * 6},${ys[i + 1] + 9} 54,${ys[i + 1] + 9}" fill="none" stroke="#334155" stroke-width="1.5"/>`;
+          }
+          ys.forEach(y => { treeSvg += `<circle cx="54" cy="${y + 9}" r="2.5" fill="#334155"/>`; });
+
+          sy.ribbons.forEach(rb => {
+            if (rb.row_b >= ys.length) return;
+            const yA = ys[rb.row_a] + 18, yB = ys[rb.row_b];
+            const wA = sy.tracks[rb.row_a].span_frac * 455;
+            const wB = sy.tracks[rb.row_b].span_frac * 455;
+            const xa0 = 186 + rb.a0 * wA, xa1 = 186 + rb.a1 * wA;
+            const xb0 = 186 + (rb.inverted ? rb.b1 : rb.b0) * wB;
+            const xb1 = 186 + (rb.inverted ? rb.b0 : rb.b1) * wB;
+            const col = rb.inverted ? pal.rep : pal.sat2;
+            ribSvg += `<polygon points="${xa0.toFixed(1)},${yA} ${xa1.toFixed(1)},${yA} ${xb1.toFixed(1)},${yB} ${xb0.toFixed(1)},${yB}" fill="${col}" opacity="${rb.inverted ? 0.42 : 0.26}"/>`;
+          });
+
+          sy.tracks.forEach((tr, i) => {
+            const y = ys[i];
+            const w = Math.max(45, tr.span_frac * 455);
+            trkSvg += dg(plotId, "s_" + i, 64, y + 13, `<text text-anchor="start" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("sp_" + i, tr.label)}</text>`, "sp_" + i);
+            trkSvg += `<rect x="186" y="${y}" width="${w.toFixed(1)}" height="18" fill="${pal.sat}" opacity="0.88" stroke="#0f172a"/>`;
+            tr.segments.filter(s => s.ch === "REP").forEach(s => {
+              const rx = 186 + s.u0 * 455;
+              const rw = Math.max(2, (s.u1 - s.u0) * 455);
+              trkSvg += `<rect x="${rx.toFixed(1)}" y="${y}" width="${rw.toFixed(1)}" height="18" fill="${pal.rep}"/>`;
+            });
+          });
+
+          m = `
+            ${treeSvg}
+            ${ribSvg}
+            ${trkSvg}
+            <line x1="186" y1="286" x2="646" y2="286" stroke="#334155"/>
+            <text x="186" y="302" font-family="Arial" font-size="10.5" fill="#334155">0.0 Mb</text>
+            <text x="602" y="302" font-family="Arial" font-size="10.5" fill="#334155">${(liveData.max_core_mb || 1.0).toFixed(2)} Mb</text>
+            ${dg(plotId, "title", 54, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_sy", "Pan-Centromere Synteny & Structural Rearrangement Map")}</text>`, "t_sy")}
+          `;
+        } else {
+          m = `
+            <polyline points="54,82 34,82 34,154 54,154" fill="none" stroke="#334155" stroke-width="1.6"/>
+            <polyline points="34,118 18,118 18,226 54,226" fill="none" stroke="#334155" stroke-width="1.6"/>
+            <circle cx="54" cy="82" r="2.6" fill="#334155"/><circle cx="54" cy="154" r="2.6" fill="#334155"/><circle cx="54" cy="226" r="2.6" fill="#334155"/>
+            <polygon points="192,92 310,92 300,144 186,144" fill="${pal.sat2}" opacity="0.28"/>
+            <polygon points="324,92 456,92 328,144 460,144" fill="${pal.rep}" opacity="0.42"/>
+            <polygon points="472,92 596,92 616,144 490,144" fill="${pal.sat2}" opacity="0.28"/>
+            <polygon points="186,164 328,164 318,216 186,216" fill="${pal.sat2}" opacity="0.28"/>
+            <polygon points="490,164 616,164 648,216 516,216" fill="${pal.sat2}" opacity="0.28"/>
+            ${dg(plotId, "s1", 64, 86, `<text text-anchor="start" font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt("sp_1", "Zavitan (wild)")}</text>`, "sp_1")}
+            <rect x="192" y="72" width="404" height="20" fill="${pal.sat}" opacity="0.88" stroke="#0f172a"/>
+            ${dg(plotId, "s2", 64, 158, `<text text-anchor="start" font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt("sp_2", "Kronos (durum)")}</text>`, "sp_2")}
+            <rect x="186" y="144" width="430" height="20" fill="${pal.sat2}" opacity="0.88" stroke="#0f172a"/>
+            ${dg(plotId, "s3", 64, 230, `<text text-anchor="start" font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt("sp_3", "Svevo (v2)")}</text>`, "sp_3")}
+            <rect x="186" y="216" width="462" height="20" fill="${pal.sat}" opacity="0.88" stroke="#0f172a"/>
+            <rect x="372" y="216" width="98" height="20" fill="${pal.rep}"/>
+            <line x1="186" y1="286" x2="648" y2="286" stroke="#334155"/>
+            <text x="186" y="302" font-family="Arial" font-size="10.5" fill="#334155">0.0 Mb</text>
+            <text x="608" y="302" font-family="Arial" font-size="10.5" fill="#334155">10.0 Mb</text>
+            ${dg(plotId, "title", 54, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_sy", "Pan-Centromere Synteny, Inversion & Insertion Map")}</text>`, "t_sy")}
+            ${dg(plotId, "inv", 392, 122, `
+              <rect class="autofit-rect" x="-60" y="-13" width="128" height="22" rx="3" fill="#ffffff" stroke="${pal.rep}" stroke-width="1.2"/>
+              <text x="0" y="1" text-anchor="middle" font-family="Arial" font-size="10.5" font-weight="bold" fill="${pal.rep}">${txt("inv_sy", "Pericentric Inversion")}</text>
+            `, "inv_sy", true)}
+          `;
+        }
+      } else {
+        const tv = liveData?.turnover;
+        const unit = tv?.unit || "Mb";
+        let fbars = "", pts = "";
+        const rows = (tv && tv.rows && tv.rows.length) ? tv.rows : [
+          { label: "Zavitan", lost: 0.2, gained: 4.9 },
+          { label: "IG99236", lost: 0.8, gained: 3.6 },
+          { label: "Kronos", lost: 1.1, gained: 2.1 },
+          { label: "Svevo", lost: 0.9, gained: 1.8 },
+          { label: "NU01954", lost: 5.2, gained: 0.4 }
+        ];
+        const maxFlux = Math.max(...rows.flatMap(r => [r.lost, r.gained]), 0.01);
+        const gap = Math.min(34, Math.floor(175 / Math.max(1, rows.length)));
+        rows.forEach((f, i) => {
+          const y = 76 + i * gap;
+          const lw = (f.lost / maxFlux) * 95;
+          const gw = (f.gained / maxFlux) * 95;
+          fbars += dg(plotId, "flbl_" + i, 96, y + 13, `<text text-anchor="end" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("fl_" + i, f.label)}</text>`, "fl_" + i);
+          fbars += `<rect x="${(218 - lw).toFixed(1)}" y="${y}" width="${lw.toFixed(1)}" height="18" fill="${pal.accent}"/>`;
+          fbars += `<rect x="218" y="${y}" width="${gw.toFixed(1)}" height="18" fill="${pal.rep}"/>`;
+        });
+        if (tv && tv.pair_dots && tv.pair_dots.length) {
+          const mx = Math.max(...tv.pair_dots.map(d => d.x), 1e-6);
+          const my = Math.max(...tv.pair_dots.map(d => d.y), 1e-6);
+          tv.pair_dots.forEach(d => {
+            const gx = 405 + (d.x / mx) * 225;
+            const gy = 240 - (d.y / my) * 155;
+            pts += `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="4.2" fill="${pal.sat}" opacity="0.85"/>`;
+          });
+        } else {
+          for (let i = 0; i < 20; i++) {
+            const gx = 408 + i * 10.2;
+            const gy = 230 - i * 7.2 + Math.sin(i * 2.1) * 14;
+            pts += `<circle cx="${gx.toFixed(1)}" cy="${gy.toFixed(1)}" r="4.2" fill="${pal.sat}" opacity="0.88"/>`;
+          }
+        }
+        const rTxt = (tv && tv.corr_r !== null && tv.corr_r !== undefined) ? `Concordance r = ${tv.corr_r}` : "Mantel r = 0.79";
+        m = `
+          ${fbars}
+          <line x1="218" y1="64" x2="218" y2="250" stroke="#0f172a" stroke-width="1.3"/>
+          <line x1="112" y1="250" x2="328" y2="250" stroke="#334155"/>
+          <line x1="392" y1="250" x2="646" y2="250" stroke="#334155"/>
+          <line x1="392" y1="64" x2="392" y2="250" stroke="#334155"/>
+          <line x1="402" y1="236" x2="628" y2="78" stroke="#0f172a" stroke-dasharray="5,3" stroke-width="1.5"/>
+          ${pts}
+          ${dg(plotId, "title", 54, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_tm", "Bidirectional Repeat Flux (" + unit + ") & Pairwise Distance Concordance")}</text>`, "t_tm")}
+          ${dg(plotId, "mantel", 408, 84, `
+            <rect class="autofit-rect" x="0" y="-14" width="158" height="28" rx="4" fill="#ffffff" stroke="${pal.sat}" stroke-width="1.2"/>
+            <text x="6" y="4" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("m_tm", rTxt)}</text>
+          `, "m_tm", true)}
+          ${dg(plotId, "xlab1", 128, 290, `<text font-family="Arial" font-size="11.5" fill="#1e293b">${txt("x1_tm", "Lost (−" + unit + ") vs. Gained (+" + unit + ")")}</text>`, "x1_tm")}
+          ${dg(plotId, "xlab2", 435, 290, `<text font-family="Arial" font-size="11.5" fill="#1e293b">${txt("x2_tm", "Pairwise comparison distance")}</text>`, "x2_tm")}
+        `;
+      }
+
+      svg.innerHTML = m;
+      autoFitSvgBoxes(svg);
+    }
+
+    // ================= 60FPS POINTER-CAPTURE DRAGGING =================
+    let dragCtx = null;
+
+    function clientToSvgPoint(svg, clientX, clientY) {
+      const pt = svg.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const ctm = svg.getScreenCTM();
+      return ctm ? pt.matrixTransform(ctm.inverse()) : { x: clientX, y: clientY };
+    }
+
+    document.addEventListener("pointerdown", evt => {
+      const g = evt.target.closest(".svg-draggable");
+      if (!g || !g.ownerSVGElement) return;
+      evt.preventDefault();
+      g.setPointerCapture(evt.pointerId);
+      g.classList.add("svg-dragging");
+      const plotId = g.getAttribute("data-plot");
+      const dragId = g.getAttribute("data-drag-id");
+      const bx = parseFloat(g.getAttribute("data-bx") || "0");
+      const by = parseFloat(g.getAttribute("data-by") || "0");
+      const stateKey = `${plotId}::${dragId}`;
+      const orig = dragOffsets[stateKey] || { x: 0, y: 0 };
+      dragCtx = { g, svg: g.ownerSVGElement, pointerId: evt.pointerId, stateKey, bx, by, origX: orig.x, origY: orig.y, startSvg: clientToSvgPoint(g.ownerSVGElement, evt.clientX, evt.clientY) };
+    });
+
+    document.addEventListener("pointermove", evt => {
+      if (!dragCtx || evt.pointerId !== dragCtx.pointerId) return;
+      evt.preventDefault();
+      const curSvg = clientToSvgPoint(dragCtx.svg, evt.clientX, evt.clientY);
+      const nx = dragCtx.origX + (curSvg.x - dragCtx.startSvg.x);
+      const ny = dragCtx.origY + (curSvg.y - dragCtx.startSvg.y);
+      dragOffsets[dragCtx.stateKey] = { x: nx, y: ny };
+      dragCtx.g.setAttribute("transform", `translate(${(dragCtx.bx + nx).toFixed(1)}, ${(dragCtx.by + ny).toFixed(1)})`);
+    });
+
+    function endPointerDrag(evt) {
+      if (!dragCtx || evt.pointerId !== dragCtx.pointerId) return;
+      dragCtx.g.classList.remove("svg-dragging");
+      try { dragCtx.g.releasePointerCapture(evt.pointerId); } catch (_) {}
+      dragCtx = null;
+    }
+    document.addEventListener("pointerup", endPointerDrag);
+    document.addEventListener("pointercancel", endPointerDrag);
+
+    // ================= FLOATING IN-PLACE TEXT EDITOR (ZERO SCROLL JUMP) =================
+    document.addEventListener("dblclick", evt => {
+      const g = evt.target.closest("[data-edit-key]");
+      if (!g) return;
+      evt.preventDefault();
+      evt.stopPropagation();
+      editingTxtKey = g.getAttribute("data-edit-key");
+      editingPlotId = g.getAttribute("data-plot");
+      const firstText = g.querySelector("text");
+      const curVal = customTexts[editingTxtKey] !== undefined ? customTexts[editingTxtKey] : (firstText ? firstText.textContent : "");
+      const pop = document.getElementById("floating-editor");
+      const inp = document.getElementById("floating-editor-input");
+      pop.classList.remove("hidden");
+      pop.style.left = Math.max(12, Math.min(window.innerWidth - 340, evt.clientX - 60)) + "px";
+      pop.style.top = Math.max(12, Math.min(window.innerHeight - 60, evt.clientY - 46)) + "px";
+      inp.value = curVal;
+      inp.focus({ preventScroll: true });
+      inp.select();
+    });
+
+    function saveInlineText() {
+      if (!editingTxtKey) return;
+      const val = document.getElementById("floating-editor-input").value.trim();
+      const targetPlot = editingPlotId;
+      if (val) customTexts[editingTxtKey] = val;
+      closeInlineEditor();
+      if (targetPlot) renderSingleCardSVG(targetPlot);
+    }
+
+    function closeInlineEditor() {
+      editingTxtKey = null;
+      editingPlotId = null;
+      document.getElementById("floating-editor").classList.add("hidden");
+    }
+
+    // ================= BACKEND MULTI-FORMAT VECTOR & RASTER EXPORT =================
+    async function exportFigure(plotId, fmt) {
+      const svgEl = document.getElementById("svg-" + plotId);
+      if (!svgEl) return;
+      const clone = svgEl.cloneNode(true);
+      clone.querySelectorAll(".svg-draggable").forEach(el => el.removeAttribute("class"));
+      clone.setAttribute("width", "1400");
+      clone.setAttribute("height", "640");
+      const svgMarkup = '<?xml version="1.0" encoding="UTF-8"?>\n' + clone.outerHTML;
+      const filename = `CentAtom_${plotId}_Arial.${fmt}`;
+
+      try {
+        const res = await fetch("/api/export_figure", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ plot_id: plotId, format: fmt, svg_markup: svgMarkup })
+        });
+        if (res.ok) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = filename;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          showBannerMsg(I18N[lang].msgExportedFmt.replace("{fmt}", fmt.toUpperCase()).replace("{file}", filename));
+          return;
+        }
+      } catch (_) {}
+
+      // Fallback direct SVG download
+      const blob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `CentAtom_${plotId}_Arial.svg`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+
+    function showBannerMsg(text) {
+      const el = document.getElementById("toast-banner");
+      el.textContent = text;
+      setTimeout(() => { el.textContent = ""; }, 4200);
+    }
+
+    initStudio();
+  </script>
+</body>
+</html>

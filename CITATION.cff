@@ -1,7 +1,8 @@
 cff-version: 1.2.0
 message: "If you use CentAtom in your research, please cite our study."
-title: "CentAtom: Annotation-free resolution of satellite and retrotransposon centromeres across eukaryotic pangenomes"
+title: "CentAtom: Annotation-free resolution of satellite and retrotransposon centromeres across diverse genomes and plant pangenomes"
 version: 1.0.0
+doi: 10.6084/m9.figshare.35187055
 date-released: "2026-12-02"
 license: MIT
 url: "https://github.com/CongyangY/CentAtom"
@@ -10,6 +11,12 @@ type: software
 authors:
   - family-names: Yi
     given-names: Congyang
+    affiliation: "State Key Laboratory of Seed Innovation, Institute of Genetics and Developmental Biology, Chinese Academy of Sciences"
+  - family-names: Zhu
+    given-names: Congle
+    affiliation: "State Key Laboratory of Seed Innovation, Institute of Genetics and Developmental Biology, Chinese Academy of Sciences"
+  - family-names: Shen
+    given-names: Lisha
     affiliation: "State Key Laboratory of Seed Innovation, Institute of Genetics and Developmental Biology, Chinese Academy of Sciences"
   - family-names: Han
     given-names: Fangpu
@@ -21,10 +28,14 @@ authors:
     affiliation: "State Key Laboratory of Seed Innovation, Institute of Genetics and Developmental Biology, Chinese Academy of Sciences"
 preferred-citation:
   type: article
-  title: "Annotation-free resolution of satellite and retrotransposon centromeres across eukaryotic pangenomes with CentAtom"
+  title: "Annotation-free resolution of satellite and retrotransposon centromeres across diverse genomes and plant pangenomes with CentAtom"
   authors:
     - family-names: Yi
       given-names: Congyang
+    - family-names: Zhu
+      given-names: Congle
+    - family-names: Shen
+      given-names: Lisha
     - family-names: Han
       given-names: Fangpu
     - family-names: Liu

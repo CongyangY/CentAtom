@@ -775,8 +775,9 @@ def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, thre
                    telomere_guard_bp=_TELOMERE_GUARD_BP, threads=1, coarse_locator="auto",
                    coarse_trigger_bp=_COARSE_TRIGGER_BP, coarse_flank_bp=None, coarse_bed=None,
                    top_candidates=_TOP_CANDIDATES):
-    if not 1 <= threads <= 8:
-        raise ValueError("Refinement admits 1 to 8 workers")
+    if threads < 1:
+        raise ValueError("Refinement requires at least 1 worker")
+    worker_threads = min(threads, 8)
     if (coarse_locator == "bed" and not coarse_bed) or (coarse_bed and coarse_locator not in {"auto", "bed"}):
         raise ValueError("Supply --coarse-bed with the auto or bed locator")
     sources = list(sources)
@@ -807,7 +808,7 @@ def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, thre
                         min_core_bp=min_core_bp, telomere_guard_bp=telomere_guard_bp, coarse_locator=coarse_locator,
                         coarse_trigger_bp=coarse_trigger_bp, coarse_flank_bp=coarse_flank_bp,
                         top_candidates=top_candidates)
-        for source, result in _refined_records(sources, threads, settings, intervals):
+        for source, result in _refined_records(sources, worker_threads, settings, intervals):
             offset = source.start0
             start, end = (offset + result[key] for key in ("start0", "end0"))
             refined.append(replace(source, start0=start, end0=end))

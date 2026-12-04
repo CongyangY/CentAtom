@@ -1,12 +1,29 @@
 # CentAtom
 
+<p align="left">
+  <a href="README.md"><img src="https://img.shields.io/badge/🌐_Language-English_(Current)-1d4ed8?style=for-the-badge" alt="English Documentation" /></a>
+  <a href="README_zh.md"><img src="https://img.shields.io/badge/🌐_语言切换-简体中文文档_(中文版)-0f766e?style=for-the-badge" alt="简体中文文档" /></a>
+  <a href="https://github.com/CongyangY/CentAtom/releases/latest"><img src="https://img.shields.io/badge/⬇️_Windows_GUI_&_CMD-Download_Portable_.ZIP-16a34a?style=for-the-badge&logo=windows" alt="Download Windows Portable ZIP" /></a>
+</p>
+
+**🌐 Language / 文档语言: English (Default) | [👉 点击切换简体中文版说明文档 (README_zh.md)](README_zh.md)**
+
 [![CI](https://github.com/CongyangY/CentAtom/actions/workflows/ci.yml/badge.svg)](https://github.com/CongyangY/CentAtom/actions/workflows/ci.yml)
+[![Windows Portable Build](https://github.com/CongyangY/CentAtom/actions/workflows/build_windows_portable.yml/badge.svg)](https://github.com/CongyangY/CentAtom/actions/workflows/build_windows_portable.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![DOI](https://img.shields.io/badge/DOI-10.6084%2Fm9.figshare.35187055-blue)](https://doi.org/10.6084/m9.figshare.35187055)
 
 **CentAtom** is an annotation-free computational framework for localizing centromere boundaries on complete chromosomes, reconstructing *de novo* tandem satellite and retrotransposon repeat libraries, resolving nested repeat organization at base-pair resolution, and quantifying pan-centromere sequence turnover directly from assembled FASTA sequences.
 
 Operating with `minimap2` as its sole external aligner—without requiring gene models, RepeatMasker runs, or pre-curated repeat databases—CentAtom scales from compact satellite-dominated chromosomes (*Arabidopsis*, rice, human) to gigabase-scale retrotransposon-dominated grass chromosomes (wheat).
+
+> [!TIP]
+> ### 📦 Direct ZIP Downloads (No `git` or Environment Setup Needed!)
+> * **🪟 Windows 10/11 Zero-Install Desktop & CMD Bundle (`CentAtom-v1.0.0-Windows-x64-Portable.zip`)**: [**👉 Download Latest Windows Portable `.ZIP` from GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest)
+>   * **Point-and-Click GUI**: Unzip and double-click **`CentAtom.exe`** (or `Start_CentAtom_GUI.bat`). Pre-bundles official `minimap2.exe` and C k-mer acceleration—no Python, Conda, WSL, or `PATH` setup required.
+>   * **Windows `CMD` / PowerShell CLI**: The same `CentAtom.exe` also runs all standard CLI subcommands directly from Windows `CMD` (`CentAtom.exe run --fasta ...`).
+> * **📁 Source Code `.ZIP` Archive (Linux / macOS / Windows Python)**: [**👉 Download Source Code `.ZIP`**](https://github.com/CongyangY/CentAtom/archive/refs/heads/main.zip) *(or clone via `git clone` / install via `conda` & `pip` below).*
 
 ---
 
@@ -21,12 +38,21 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
    - Partitions centromeres into strictly non-overlapping base-pair segments. Long insertions (≥ 500 bp) inside satellite alignments are automatically split out so centrophilic retrotransposons (*ATHILA*, *CRR*) nested within tandem arrays are assigned to their respective `REP` families rather than masked by flanking satellites.
 4. **Family-constrained turnover & publication-ready visualization (`centatom compare` & `centatom plot`)**
    - Computes cluster-by-divergence (`div_jc`) histograms, L1 distance matrices, UPGMA/NJ trees, Mantel permutation tests against host gene trees, exact within-family minimum-cost partial-flow turnover (primal–dual gap < `1e-9`), and five 300-DPI PNG + vector PDF diagnostic figure suites accompanied by an automated `FIGURE_GUIDE.md`.
+5. **Interactive Desktop Visual Studio (`centatom gui` / `CentAtom.exe`)**
+   - Built-in bilingual (**English | 中文**) graphical studio featuring single-species and batch multi-file/folder pangenome import, hardware-capped CPU core control with live CPU/RAM/step progress, 8 scientific journal color palettes, `?` plot reading guides, draggable & inline-editable **Arial** vector figures, and one-click **SVG / Type-42 PDF / 300-DPI PNG / 300-DPI TIFF / Excel (`.xlsx`)** export.
 
 ---
 
 ## Installation
 
-### Option 1: Conda / Mamba (Recommended)
+### Method 1: Windows Zero-Install Portable `.ZIP` (Double-Click GUI + `CMD` CLI)
+
+1. Download **`CentAtom-v1.0.0-Windows-x64-Portable.zip`** from [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest).
+2. Extract the entire archive to any local folder (e.g. `D:\CentAtom`).
+3. **To use the Graphical Interface**: Double-click **`CentAtom.exe`** (or `Start_CentAtom_GUI.bat`).
+4. **To use in Windows `CMD` or PowerShell**: Open `cmd.exe` in that folder and run `CentAtom.exe --help` (bundled `bin\minimap2.exe` is detected automatically).
+
+### Method 2: `git clone` + Conda / Mamba (Recommended for Linux / macOS / HPC)
 
 Creates an isolated environment with Python, scientific dependencies, `minimap2`, and `centatom`:
 
@@ -37,7 +63,9 @@ conda env create -f environment.yml
 conda activate centatom
 ```
 
-### Option 2: `pip` (with existing `minimap2`)
+*(If you do not have `git` installed, download and unzip [**CentAtom-main.zip**](https://github.com/CongyangY/CentAtom/archive/refs/heads/main.zip), `cd CentAtom-main`, and run the same `conda env create -f environment.yml` command.)*
+
+### Method 3: `git clone` (or `.ZIP`) + `pip` (with existing `minimap2`)
 
 Requires **Python ≥ 3.10** and **`minimap2`** on `PATH` (or supplied via `--minimap2 /path/to/minimap2` or `MINIMAP2` environment variable). When a C compiler is present, the fast C k-mer encoder (`centatom._fast_kmer`) is compiled automatically; otherwise CentAtom falls back seamlessly to an identical NumPy implementation.
 
@@ -61,9 +89,19 @@ python -m pytest -q
 
 A self-contained 3-accession chromosome panel (520 KB total, containing a short-arm `(GAA)n` microsatellite distractor and a 178 bp satellite centromere invaded by nested 5 kb retrotransposons) is included under [`examples/quickstart/`](examples/quickstart/):
 
-```bash
-bash examples/quickstart/run_quickstart.sh
-```
+- **Linux / macOS Terminal**:
+  ```bash
+  bash examples/quickstart/run_quickstart.sh
+  ```
+- **Windows `CMD` (using Portable `CentAtom.exe` or `centatom` CLI)**:
+  ```cmd
+  CentAtom.exe run --manifest examples\quickstart\panel.tsv --outdir examples\quickstart\output --window-bp 20000 --refine-mode auto --annotate-lib examples\quickstart\known_repeats.fa --reference-samples accA --truth-bed examples\quickstart\truth_centromeres.bed --threads 2
+  ```
+- **Interactive Desktop Studio (Windows / macOS / Linux)**:
+  ```bash
+  centatom gui
+  ```
+  *(Or simply double-click `CentAtom.exe` on Windows—the Quickstart demo inputs are pre-loaded so you can click **Run** immediately.)*
 
 This runs all stages (`refine` → `build-lib` → `atomize` → `compare` → `plot`) and writes BED intervals, *de novo* repeat libraries, base-pair repeat atoms, pairwise turnover tables, and PNG/PDF figures to `examples/quickstart/output/`.
 
@@ -71,23 +109,38 @@ This runs all stages (`refine` → `build-lib` → `atomize` → `compare` → `
 
 ## Usage Guide
 
-### 1. Localize centromeres on complete chromosomes
+### A. Interactive Graphical Studio (`centatom gui` / `CentAtom.exe`)
 
-```bash
-# Automatic coarse-to-fine localization on complete chromosome FASTA(s)
-centatom refine \
-  --fasta assembly.fa.gz \
-  --coarse-locator native \
-  --top-candidates 3 \
-  --threads 4 \
-  --outdir results_refine
+Launch the visual studio by double-clicking `CentAtom.exe` (Windows Portable) or running `centatom gui` in any terminal/CMD:
+- **Language Switcher**: Toggle **`English | 中文`** in the top-right header at any time (all labels, option annotations, and figure guides switch synchronously).
+- **Input Modes**: Switch between **`Single Species`** (single genome FASTA) and **`Cross-Species / Pangenome`** (multi-select dozens of FASTA files with `Ctrl/Shift` or import an entire folder in one click).
+- **CPU Control & Live Telemetry**: Select worker cores up to your computer's detected hardware limit and monitor live progress `%`, elapsed time, CPU utilization, RAM, and 4-step pipeline status.
+- **Interactive Arial Vector Figures**: All generated plots stream continuously with top-right **`?` reading guides**, **8 journal color palettes**, full-canvas **mouse drag-and-drop** label repositioning, **double-click in-place text editing**, and **`Export ▾`** to editable **SVG**, **Type-42 PDF**, **300-DPI PNG**, **300-DPI TIFF**, and **Excel (`.xlsx`)**.
 
-# Refine boundaries around external or syntenic candidate intervals (0-based half-open BED)
-centatom refine \
-  --fasta assembly.fa.gz \
-  --coarse-bed candidate_regions.bed \
-  --outdir results_hybrid
-```
+### B. Command-Line Interface (Linux/macOS Shell & Windows `CMD`)
+
+#### 1. Localize centromeres on complete chromosomes (`refine`)
+
+- **Linux / macOS (`bash` / `zsh`)**:
+  ```bash
+  # Automatic coarse-to-fine localization on complete chromosome FASTA(s)
+  centatom refine \
+    --fasta assembly.fa.gz \
+    --coarse-locator native \
+    --top-candidates 3 \
+    --threads 4 \
+    --outdir results_refine
+
+  # Refine boundaries around external or syntenic candidate intervals (0-based half-open BED)
+  centatom refine \
+    --fasta assembly.fa.gz \
+    --coarse-bed candidate_regions.bed \
+    --outdir results_hybrid
+  ```
+- **Windows `CMD` (`cmd.exe`)**:
+  ```cmd
+  CentAtom.exe refine --fasta D:\Genomes\assembly.fa.gz --coarse-locator native --top-candidates 3 --threads 4 --outdir D:\Results\results_refine
+  ```
 
 - `--coarse-locator auto` (default) triggers two-stage whole-chromosome scanning automatically on sequences > 70 Mb; `--coarse-locator native` forces whole-chromosome scanning at any sequence length; `--coarse-locator none` refines pre-cropped windows directly.
 - Outputs in `--outdir`:
@@ -96,7 +149,7 @@ centatom refine \
   - `refine_summary.tsv`: Selected branch (`satellite` vs `te`), peak scores, padded candidate bounds, and final core coordinates.
   - `coarse_window_profiles.tsv.gz` & `window_profiles.tsv.gz`: Chromosome-wide and fine-resolution k-mer redundancy and similarity contrast tracks.
 
-### 2. End-to-end pangenome panel analysis
+#### 2. End-to-end pangenome panel analysis (`run`)
 
 Create a tab-separated manifest (`panel.tsv`). `fasta_path` entries are resolved relative to the manifest location; `start0` and `end0` are optional (`0`-based, half-open) when supplying pre-cropped regions and left blank for complete chromosomes:
 
@@ -109,31 +162,37 @@ accC	Chr1	genomes/accC.fa.gz	Chr1
 
 Run the full comparative pipeline:
 
-```bash
-centatom run \
-  --manifest panel.tsv \
-  --outdir pangenome_out \
-  --threads 8 \
-  --library-records accA/Chr1,accB/Chr1 \
-  --sensitivity sensitive \
-  --reference-samples accA \
-  --annotate-lib optional_known_repeats.fa \
-  --truth-bed optional_cenh3_or_reference.bed
-```
+- **Linux / macOS (`bash` / `zsh`)**:
+  ```bash
+  centatom run \
+    --manifest panel.tsv \
+    --outdir pangenome_out \
+    --threads 8 \
+    --library-records accA/Chr1,accB/Chr1 \
+    --sensitivity sensitive \
+    --reference-samples accA \
+    --annotate-lib optional_known_repeats.fa \
+    --truth-bed optional_cenh3_or_reference.bed
+  ```
+- **Windows `CMD` (`cmd.exe`)**:
+  ```cmd
+  CentAtom.exe run --manifest panel.tsv --outdir pangenome_out --threads 8 --library-records accA/Chr1,accB/Chr1 --sensitivity sensitive --reference-samples accA
+  ```
 
-#### Individual Subcommands
+#### 3. Individual Subcommands
 
-Every stage of `centatom run` can also be executed independently:
+Every stage of `centatom` can also be executed independently:
 
 | Subcommand | Purpose | Key Outputs |
 | :--- | :--- | :--- |
+| `centatom gui` | Interactive desktop visual studio (default when double-clicking `CentAtom.exe`) | Editable Arial `.svg`/`.pdf`, 300-DPI `.png`/`.tiff`, `CentAtom_Summary.xlsx` |
 | `centatom refine` | Dual-branch whole-chromosome localization & changepoint boundary polishing | `refined_centromeres.bed`, `refine_summary.tsv`, `coarse_candidates.bed` |
 | `centatom build-lib` | Unsupervised `SAT` monomer + `REP` retrotransposon library discovery | `centatom_lib.fa`, `centatom_lib_meta.tsv` |
 | `centatom atomize` | `minimap2` alignment, nested repeat splitting & non-overlapping partitioning | `atoms/*.atoms.tsv.gz`, `atomize_summary.tsv` |
 | `centatom compare` | Divergence spectra, L1 distances, UPGMA/NJ trees, Mantel test & partial flow | `pairwise_distances.tsv`, `turnover_by_sample.tsv`, `turnover_by_cluster.tsv` |
 | `centatom plot` | Five 300-DPI PNG + vector PDF diagnostic plots & interpretation guide | `fig1`–`fig5` (`*.png`, `*.pdf`), `FIGURE_GUIDE.md` |
 
-Run `centatom <subcommand> --help` for full parameter documentation.
+Run `centatom <subcommand> --help` (or `CentAtom.exe <subcommand> --help`) for full parameter documentation.
 
 ### Gene-Distance Matrix Input (`--gene-dist`)
 
@@ -163,7 +222,7 @@ To test concordance between centromeric repeat turnover and nuclear gene phyloge
 
 If you use CentAtom in your work, please cite:
 
-> Yi C, Han F, Liu Y. Annotation-free resolution of satellite and retrotransposon centromeres across eukaryotic pangenomes with CentAtom. (2026).
+> Yi C, Zhu C, Shen L, Han F, Liu Y. Annotation-free resolution of satellite and retrotransposon centromeres across diverse genomes and plant pangenomes with CentAtom. (2026). Archived at Figshare: https://doi.org/10.6084/m9.figshare.35187055
 
 ---
 

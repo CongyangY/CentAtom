@@ -124,7 +124,7 @@ def _read_atoms_gz(path: Path) -> list[dict]:
 
 
 def _bezier_band(x0_l: float, x0_r: float, y0: float, x1_l: float, x1_r: float, y1: float,
-                 color: str, alpha: float = 0.22) -> patches.PathPatch:
+                 color: str, alpha: float = 0.22, zorder: int = 1) -> patches.PathPatch:
     ym = 0.5 * (y0 + y1)
     verts = [
         (x0_l, y0),
@@ -140,10 +140,10 @@ def _bezier_band(x0_l: float, x0_r: float, y0: float, x1_l: float, x1_r: float, 
         MplPath.CURVE4, MplPath.CURVE4, MplPath.CURVE4,
         MplPath.CLOSEPOLY,
     ]
-    return patches.PathPatch(MplPath(verts, codes), facecolor=color, edgecolor="none", alpha=alpha, zorder=1)
+    return patches.PathPatch(MplPath(verts, codes), facecolor=color, edgecolor="none", alpha=alpha, zorder=zorder)
 
 
-def _draw_chevron_monomer(ax: plt.Axes, x: float, y: float, w: float, h: float, color: str) -> None:
+def _draw_chevron_monomer(ax: plt.Axes, x: float, y: float, w: float, h: float, color: str, zorder: int = 3) -> None:
     tip = w * 0.28
     pts = [
         (x, y),
@@ -153,17 +153,149 @@ def _draw_chevron_monomer(ax: plt.Axes, x: float, y: float, w: float, h: float, 
         (x, y + h),
         (x + tip * 0.65, y + h / 2.0),
     ]
-    ax.add_patch(patches.Polygon(pts, closed=True, facecolor=color, edgecolor="white", linewidth=0.45))
+    ax.add_patch(patches.Polygon(pts, closed=True, facecolor=color, edgecolor="white", linewidth=0.45, zorder=zorder))
 
 
-def _draw_ltr_element(ax: plt.Axes, x: float, y: float, w: float, h: float, body_color: str, ltr_color: str) -> None:
+def _draw_ltr_element(ax: plt.Axes, x: float, y: float, w: float, h: float, body_color: str, ltr_color: str, zorder: int = 3) -> None:
     ltr_w = min(w * 0.20, 1.35)
-    body = patches.Rectangle((x + ltr_w, y), w - 2 * ltr_w, h, facecolor=body_color, edgecolor="none")
-    ltr_l = patches.Rectangle((x, y), ltr_w, h, facecolor=ltr_color, edgecolor="none")
-    ltr_r = patches.Rectangle((x + w - ltr_w, y), ltr_w, h, facecolor=ltr_color, edgecolor="none")
-    outline = patches.Rectangle((x, y), w, h, facecolor="none", edgecolor="#7C2D12", linewidth=0.45)
+    body = patches.Rectangle((x + ltr_w, y), w - 2 * ltr_w, h, facecolor=body_color, edgecolor="none", zorder=zorder)
+    ltr_l = patches.Rectangle((x, y), ltr_w, h, facecolor=ltr_color, edgecolor="none", zorder=zorder)
+    ltr_r = patches.Rectangle((x + w - ltr_w, y), ltr_w, h, facecolor=ltr_color, edgecolor="none", zorder=zorder)
+    outline = patches.Rectangle((x, y), w, h, facecolor="none", edgecolor="#7C2D12", linewidth=0.45, zorder=zorder + 0.1)
     for p in (body, ltr_l, ltr_r, outline):
         ax.add_patch(p)
+
+
+def _axis_phys_scales(ax: plt.Axes) -> tuple[float, float]:
+    """Return data units per physical inch (dx_per_in, dy_per_in) for exact geometric circles/arrows."""
+    fig = ax.figure
+    bbox = ax.get_position()
+    w_in = fig.get_figwidth() * bbox.width
+    h_in = fig.get_figheight() * bbox.height
+    x0, x1 = ax.get_xlim()
+    y0, y1 = ax.get_ylim()
+    return abs(x1 - x0) / w_in, abs(y1 - y0) / h_in
+
+
+def _draw_flow_arrow(ax: plt.Axes, cx: float, cy: float, size_in: float = 0.11, color: str = "#64748B") -> None:
+    """Draw a crisp, physically proportioned geometric chevron arrow centered at (cx, cy)."""
+    sx, sy = _axis_phys_scales(ax)
+    hw = 0.50 * size_in * sx
+    hh = 0.56 * size_in * sy
+    shaft_h = 0.20 * size_in * sy
+    head_x = cx + 0.05 * hw
+    pts = [
+        (cx - hw, cy - shaft_h),
+        (head_x - 0.15 * hw, cy - shaft_h),
+        (head_x - 0.15 * hw, cy - hh),
+        (cx + hw, cy),
+        (head_x - 0.15 * hw, cy + hh),
+        (head_x - 0.15 * hw, cy + shaft_h),
+        (cx - hw, cy + shaft_h),
+    ]
+    ax.add_patch(patches.Polygon(pts, closed=True, facecolor=color, edgecolor="none", zorder=6))
+
+
+def _draw_step_card(
+    ax: plt.Axes,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    step_num: str,
+    title: str,
+    accent: str = "#1E293B",
+    header_bg: str = "#F1F5F9",
+    header_h: float = 5.4,
+    badge_diam_in: float = 0.165,
+    title_fs: float = 6.7,
+) -> None:
+    """Draw a clean publication-style modular card with header band and exact circular step badge."""
+    sx, sy = _axis_phys_scales(ax)
+    badge_r_x = 0.5 * badge_diam_in * sx
+    badge_r_y = 0.5 * badge_diam_in * sy
+
+    body = patches.FancyBboxPatch(
+        (x, y), w, h,
+        boxstyle="round,pad=0.0,rounding_size=1.2",
+        facecolor="#FFFFFF", edgecolor="#CBD5E1", linewidth=0.75, zorder=1,
+    )
+    ax.add_patch(body)
+
+    hdr = patches.FancyBboxPatch(
+        (x, y + h - header_h), w, header_h,
+        boxstyle="round,pad=0.0,rounding_size=1.2",
+        facecolor=header_bg, edgecolor="none", zorder=2,
+    )
+    ax.add_patch(hdr)
+    ax.add_patch(patches.Rectangle(
+        (x, y + h - header_h), w, header_h * 0.48,
+        facecolor=header_bg, edgecolor="none", zorder=2,
+    ))
+    ax.plot(
+        [x + 0.12, x + w - 0.12], [y + h - header_h, y + h - header_h],
+        color="#E2E8F0", lw=0.7, zorder=3,
+    )
+    ax.add_patch(patches.FancyBboxPatch(
+        (x, y), w, h,
+        boxstyle="round,pad=0.0,rounding_size=1.2",
+        facecolor="none", edgecolor="#CBD5E1", linewidth=0.75, zorder=4,
+    ))
+
+    cy = y + h - header_h / 2.0
+    pad_left = 0.085 * sx
+    bx = x + pad_left + badge_r_x
+    badge = patches.Ellipse(
+        (bx, cy), width=2.0 * badge_r_x, height=2.0 * badge_r_y,
+        facecolor=accent, edgecolor="none", zorder=5,
+    )
+    ax.add_patch(badge)
+    ax.text(
+        bx, cy - 0.02 * badge_r_y, step_num,
+        fontsize=6.3, fontweight="bold", fontfamily="Arial", color="white",
+        ha="center", va="center", zorder=6,
+    )
+    ax.text(
+        bx + badge_r_x + 0.065 * sx, cy, title,
+        fontsize=title_fs, fontweight="bold", fontfamily="Arial", color="#0F172A",
+        ha="left", va="center", zorder=6,
+    )
+
+
+def _draw_mini_selfsim_triangle(
+    ax: plt.Axes, x0: float, y0: float, w: float, h: float, n: int = 7
+) -> None:
+    """Draw a miniature upper-triangular k-mer self-similarity matrix icon."""
+    dx = w / n
+    dy = h / (0.5 * n)
+    c_lo, c_hi = 2, 5
+    for i in range(n):
+        for j in range(i, n):
+            in_core = (c_lo <= i < c_hi) and (c_lo <= j < c_hi)
+            near_core = (c_lo - 1 <= i <= c_hi) and (c_lo - 1 <= j <= c_hi)
+            if in_core:
+                col = "#1E4E79" if (i + j) % 2 == 0 else "#2B6CB0"
+            elif near_core and (j - i) <= 2:
+                col = "#93C5FD"
+            else:
+                col = "#EEF2F6"
+            cx = x0 + 0.5 * (i + j + 1) * dx
+            cy = y0 + 0.5 * (j - i) * dy
+            pts = [
+                (cx - 0.5 * dx, cy + 0.5 * dy),
+                (cx, cy + dy),
+                (cx + 0.5 * dx, cy + 0.5 * dy),
+                (cx, max(y0, cy)),
+            ]
+            if i == j:
+                pts = [
+                    (x0 + i * dx, y0),
+                    (x0 + (i + 0.5) * dx, y0 + 0.5 * dy),
+                    (x0 + (i + 1.0) * dx, y0),
+                ]
+            ax.add_patch(patches.Polygon(pts, closed=True, facecolor=col, edgecolor="white", lw=0.22, zorder=3))
+    ax.plot([x0, x0 + 0.5 * w, x0 + w], [y0, y0 + h, y0], color="#64748B", lw=0.55, zorder=4)
+    ax.plot([x0, x0 + w], [y0, y0], color="#64748B", lw=0.55, zorder=4)
 
 
 # ==============================================================================
@@ -178,147 +310,202 @@ def make_fig1() -> None:
         left=0.09, right=0.94, top=0.97, bottom=0.085,
     )
 
-    # Panel A: 4-stage pipeline schematic
+    # Panel A: Clean, visual-first 4-stage CentAtom architecture diagram
     ax_a = fig.add_subplot(outer[0])
     ax_a.set_xlim(0, 100)
     ax_a.set_ylim(0, 64)
     ax_a.axis("off")
     add_panel_label(ax_a, "A", x=-0.04, y=0.99)
 
+    # Top title & annotation-free input tag
     ax_a.text(
-        0.5, 63.2,
-        "Overview of the annotation-free CentAtom framework",
-        fontsize=8.6, fontweight="bold", fontfamily="Arial", color=PALETTE["dark"], va="top",
+        0.0, 63.4,
+        "CentAtom annotation-free framework",
+        fontsize=8.5, fontweight="bold", fontfamily="Arial", color="#0F172A", va="top",
+    )
+    ax_a.text(
+        100.0, 63.0,
+        "Input: assembled chromosome FASTA",
+        fontsize=6.4, fontfamily="Arial", color="#475569", ha="right", va="top",
     )
 
-    arm_l = patches.FancyBboxPatch(
-        (2.5, 51.8), 39.5, 3.5, boxstyle="round,pad=0.1,rounding_size=1.6",
-        facecolor="#E2E8F0", edgecolor="#475569", linewidth=0.8,
-    )
-    arm_r = patches.FancyBboxPatch(
-        (48.5, 51.8), 48.5, 3.5, boxstyle="round,pad=0.1,rounding_size=1.6",
-        facecolor="#E2E8F0", edgecolor="#475569", linewidth=0.8,
-    )
+    # Sleek chromosome ideogram
+    chr_y, chr_h = 51.4, 3.2
+    ax_a.add_patch(patches.FancyBboxPatch(
+        (0.4, chr_y), 40.4, chr_h, boxstyle="round,pad=0.0,rounding_size=1.5",
+        facecolor="#E2E8F0", edgecolor="#64748B", linewidth=0.75, zorder=2,
+    ))
+    ax_a.add_patch(patches.FancyBboxPatch(
+        (47.2, chr_y), 52.4, chr_h, boxstyle="round,pad=0.0,rounding_size=1.5",
+        facecolor="#E2E8F0", edgecolor="#64748B", linewidth=0.75, zorder=2,
+    ))
+    for sx, sw_tick in [(6.5, 1.8), (15.5, 1.2), (27.5, 2.1), (61.5, 1.6), (76.0, 2.2), (90.5, 2.6)]:
+        ax_a.add_patch(patches.Rectangle(
+            (sx, chr_y + 0.35), sw_tick, chr_h - 0.70,
+            facecolor="#94A3B8", edgecolor="none", alpha=0.75, zorder=3,
+        ))
     constr = patches.Polygon(
-        [(42.0, 52.0), (45.25, 53.0), (48.5, 52.0), (48.5, 55.1), (45.25, 54.1), (42.0, 55.1)],
-        closed=True, facecolor="#FEF08A", edgecolor="#B45309", linewidth=0.85,
+        [
+            (40.8, chr_y + 0.15), (44.0, chr_y + 1.05), (47.2, chr_y + 0.15),
+            (47.2, chr_y + chr_h - 0.15), (44.0, chr_y + chr_h - 1.05), (40.8, chr_y + chr_h - 0.15),
+        ],
+        closed=True, facecolor="#FDE68A", edgecolor="#B45309", linewidth=0.8, zorder=3,
     )
-    ax_a.add_patch(arm_l)
-    ax_a.add_patch(arm_r)
     ax_a.add_patch(constr)
-    for sx in (8.0, 19.5, 66.0, 82.0):
-        ax_a.add_patch(patches.Rectangle((sx, 52.1), 2.4, 2.9, facecolor="#94A3B8", edgecolor="none", alpha=0.8))
-    ax_a.add_patch(patches.Rectangle((91.8, 52.1), 3.2, 2.9, facecolor="#64748B", edgecolor="none", alpha=0.85))
-    ax_a.text(9.0, 56.3, "Dispersed arm repeats & simple SSRs", fontsize=6.4, fontfamily="Arial", color="#475569")
-    ax_a.text(45.25, 56.4, "Centromere", fontsize=6.8, fontweight="bold", fontfamily="Arial", color="#B45309", ha="center")
-    ax_a.text(97.0, 56.3, "Assembled chromosome (no gene / repeat annotation)", fontsize=6.5, fontweight="bold", fontfamily="Arial", color="#1E293B", ha="right")
+    ax_a.add_patch(patches.Ellipse((44.0, chr_y + chr_h / 2.0), 1.1, 1.3, facecolor="#D97706", edgecolor="none", zorder=4))
 
-    stage_specs = [
-        (0.5, 25.8, "1. Dual-signal localization"),
-        (28.2, 22.0, "2. De novo repeat discovery"),
-        (52.2, 22.8, "3. Base-pair decomposition"),
-        (77.0, 22.5, "4. Pangenome turnover"),
+    ax_a.text(17.5, 55.9, "Arm SSRs & TEs", fontsize=6.2, fontfamily="Arial", color="#64748B", ha="center")
+    ax_a.text(44.0, 55.9, "Centromere", fontsize=6.6, fontweight="bold", fontfamily="Arial", color="#B45309", ha="center")
+    ax_a.text(74.5, 55.9, "No gene or repeat annotation", fontsize=6.2, fontfamily="Arial", color="#64748B", ha="center")
+
+    # Full-chromosome scan bracket feeding Stage 1
+    ax_a.plot([1.2, 1.2, 98.8, 98.8], [50.8, 49.0, 49.0, 50.8], color="#94A3B8", lw=0.7, zorder=2)
+    ax_a.plot([11.6, 11.6], [49.0, 47.2], color="#64748B", lw=0.8, zorder=3)
+    ax_a.add_patch(patches.Polygon(
+        [(10.95, 47.45), (12.25, 47.45), (11.6, 46.25)],
+        closed=True, facecolor="#64748B", edgecolor="none", zorder=4,
+    ))
+
+    # Four modular stage cards (each 23.2 units wide, 2.4 unit gaps)
+    card_y, card_h = 1.0, 45.0
+    stage_cards = [
+        (0.0, 23.2, "1", "Localization", SAT_COL_DARK, "#F1F5F9"),
+        (25.6, 23.2, "2", "Repeat library", REP_COL_TERRA, "#F1F5F9"),
+        (51.2, 23.2, "3", "Atomization", "#1E293B", "#F1F5F9"),
+        (76.8, 23.2, "4", "Pan-turnover", "#5C8374", "#F1F5F9"),
     ]
-    for sx, sw, stitle in stage_specs:
-        ax_a.add_patch(patches.FancyBboxPatch(
-            (sx, 2.0), sw, 45.5, boxstyle="round,pad=0.35,rounding_size=1.3",
-            facecolor="#F8FAFC", edgecolor="#64748B", linewidth=0.8,
-        ))
-        ax_a.add_patch(patches.FancyBboxPatch(
-            (sx, 42.8), sw, 4.7, boxstyle="round,pad=0.2,rounding_size=0.9",
-            facecolor="#E2E8F0", edgecolor="none",
-        ))
-        ax_a.text(
-            sx + sw / 2.0, 45.1, stitle,
-            fontsize=6.7, fontweight="bold", fontfamily="Arial", color="#0F172A", ha="center", va="center",
-        )
+    for sx, sw, snum, stitle, sacc, shbg in stage_cards:
+        _draw_step_card(ax_a, sx, card_y, sw, card_h, snum, stitle, accent=sacc, header_bg=shbg, header_h=5.4)
 
-    ax_a.add_patch(patches.FancyArrowPatch(
-        (45.25, 51.4), (14.5, 48.0),
-        connectionstyle="arc3,rad=-0.12",
-        arrowstyle="-|>,head_length=3.8,head_width=2.2", color="#475569", lw=0.85,
-    ))
+    # Inter-stage crisp geometric flow arrows
+    for cx_arr in (24.4, 50.0, 75.6):
+        _draw_flow_arrow(ax_a, cx_arr, 20.8, size_in=0.10, color="#475569")
 
-    # Stage 1
-    ax_a.text(2.0, 40.2, "Satellite-dominated centromere", fontsize=6.3, fontweight="bold", fontfamily="Arial", color=PALETTE["sat"])
-    for m_i in range(6):
-        _draw_chevron_monomer(ax_a, 6.0 + m_i * 2.3, 35.6, 2.15, 2.3, PALETTE["sat"])
-    ax_a.text(2.0, 36.8, "SSR", fontsize=6.1, fontfamily="Arial", color="#64748B", va="center")
-    ax_a.add_patch(patches.Rectangle((4.2, 35.8), 1.3, 1.9, facecolor="#94A3B8", edgecolor="none"))
-    xs1 = np.linspace(2.0, 25.0, 90)
-    ys1 = 27.2 + 5.6 / (1.0 + np.exp(-(xs1 - 5.9) * 3.5)) * (1.0 / (1.0 + np.exp((xs1 - 19.8) * 3.5)))
-    ax_a.fill_between(xs1, 27.0, ys1, color="#DBEAFE", alpha=0.85)
-    ax_a.plot(xs1, ys1, color=PALETTE["sat"], lw=1.15)
-    ax_a.plot([5.9, 5.9], [26.8, 33.6], color="#0F172A", ls="--", lw=0.65)
-    ax_a.plot([19.8, 19.8], [26.8, 33.6], color="#0F172A", ls="--", lw=0.65)
-    ax_a.text(13.5, 24.3, "80-2,000 bp monomer spacing\nrejects short microsatellites", fontsize=6.1, fontfamily="Arial", color="#334155", ha="center", va="center")
-    ax_a.plot([1.8, 25.2], [21.5, 21.5], color="#CBD5E1", lw=0.7, ls=":")
-    ax_a.text(2.0, 19.1, "Retrotransposon-rich core", fontsize=6.3, fontweight="bold", fontfamily="Arial", color=PALETTE["rep"])
-    ax_a.add_patch(patches.Polygon([(2.6, 9.2), (12.2, 9.2), (7.4, 17.0)], closed=True, facecolor="#F1F5F9", edgecolor="#94A3B8", lw=0.6))
-    ax_a.add_patch(patches.Polygon([(5.2, 9.2), (9.6, 9.2), (7.4, 13.0)], closed=True, facecolor=PALETTE["rep"], alpha=0.85, edgecolor="none"))
-    xs2 = np.linspace(13.5, 25.0, 70)
-    ys2 = 9.4 + 6.6 * np.exp(-0.5 * ((xs2 - 19.2) / 1.3) ** 2)
-    ax_a.fill_between(xs2, 9.2, ys2, color="#FFEDD5", alpha=0.9)
-    ax_a.plot(xs2, ys2, color=PALETTE["rep"], lw=1.15)
-    ax_a.text(13.5, 5.2, "Local vs arm k-mer contrast\n+ changepoint refinement", fontsize=6.1, fontfamily="Arial", color="#334155", ha="center", va="center")
+    # ------------------------------------------------------------------
+    # Stage 1: Dual-signal localization (Satellite gate + k-mer contrast)
+    # ------------------------------------------------------------------
+    ax_a.text(1.6, 37.8, "Satellite gate", fontsize=6.3, fontweight="bold", fontfamily="Arial", color=SAT_COL_DARK)
+    # DNA strand backbone + SSR distractor vs tandem monomer chevrons
+    ax_a.plot([1.6, 21.6], [34.12, 34.12], color="#CBD5E1", lw=0.85, zorder=2)
+    ax_a.add_patch(patches.Rectangle((2.1, 33.2), 2.1, 1.85, facecolor="#CBD5E1", edgecolor="#94A3B8", lw=0.45, zorder=3))
+    for m_i in range(5):
+        _draw_chevron_monomer(ax_a, 6.8 + m_i * 2.65, 33.0, 2.45, 2.25, SAT_COL_DARK)
+    xs1 = np.linspace(1.6, 21.6, 110)
+    raw_ssr = 25.4 + 4.8 * np.exp(-0.5 * ((xs1 - 3.15) / 0.65) ** 2)
+    gated_sat = 25.4 + 5.3 / (1.0 + np.exp(-(xs1 - 6.8) * 3.8)) * (1.0 / (1.0 + np.exp((xs1 - 19.8) * 3.8)))
+    ax_a.plot(xs1, raw_ssr, color="#94A3B8", lw=0.75, ls=":", zorder=2)
+    ax_a.fill_between(xs1, 25.3, gated_sat, color="#DBEAFE", alpha=0.85, zorder=2)
+    ax_a.plot(xs1, gated_sat, color=SAT_COL_DARK, lw=1.15, zorder=3)
+    for gx in (6.8, 19.8):
+        ax_a.plot([gx, gx], [25.1, 31.6], color="#0F172A", ls="--", lw=0.6, zorder=4)
+    ax_a.text(11.6, 22.7, "80–2,000 bp spacing", fontsize=6.0, fontfamily="Arial", color="#475569", ha="center", va="center")
 
-    # Stage 2
-    ax_a.text(39.2, 39.8, "Tandem monomers", fontsize=6.3, fontweight="bold", fontfamily="Arial", color=PALETTE["sat"], ha="center")
-    for r_y, col_m in [(35.0, "#1D4ED8"), (31.5, "#3B82F6")]:
+    ax_a.plot([1.6, 21.6], [20.5, 20.5], color="#E2E8F0", lw=0.7, zorder=2)
+
+    ax_a.text(1.6, 17.6, "k-mer contrast", fontsize=6.3, fontweight="bold", fontfamily="Arial", color=REP_COL_TERRA)
+    _draw_mini_selfsim_triangle(ax_a, 1.8, 7.2, 9.2, 8.2, n=7)
+    xs2 = np.linspace(12.0, 21.6, 80)
+    ys2 = 7.4 + 6.4 * np.exp(-0.5 * ((xs2 - 16.8) / 1.35) ** 2)
+    step2 = np.where((xs2 >= 14.8) & (xs2 <= 18.8), 12.6, 7.8)
+    ax_a.fill_between(xs2, 7.2, ys2, color="#FDE8DF", alpha=0.9, zorder=2)
+    ax_a.plot(xs2, ys2, color=REP_COL_TERRA, lw=1.05, zorder=3)
+    ax_a.step(xs2, step2, where="mid", color="#0F172A", lw=0.85, zorder=4)
+    ax_a.text(11.6, 3.6, "3-step edge polish", fontsize=6.0, fontfamily="Arial", color="#475569", ha="center", va="center")
+
+    # ------------------------------------------------------------------
+    # Stage 2: De novo dual-channel repeat library
+    # ------------------------------------------------------------------
+    ax_a.text(27.2, 37.8, "SAT multimers", fontsize=6.3, fontweight="bold", fontfamily="Arial", color=SAT_COL_DARK)
+    for r_y, col_m in [(32.8, SAT_COL_DARK), (29.2, "#4F83B6")]:
         for c_i in range(4):
-            _draw_chevron_monomer(ax_a, 30.8 + c_i * 4.1, r_y, 3.9, 2.3, col_m)
-    ax_a.text(39.2, 28.3, "3x-5x multimers span\nmonomer phase boundaries", fontsize=6.1, fontfamily="Arial", color="#334155", ha="center", va="center")
-    ax_a.plot([29.6, 48.8], [24.2, 24.2], color="#CBD5E1", lw=0.7, ls=":")
-    ax_a.text(39.2, 21.4, "Centromeric retrotransposons", fontsize=6.2, fontweight="bold", fontfamily="Arial", color=PALETTE["rep"], ha="center")
-    _draw_ltr_element(ax_a, 30.8, 16.5, 16.8, 2.6, "#EA580C", "#9A3412")
-    _draw_ltr_element(ax_a, 32.3, 12.6, 13.8, 2.6, "#F97316", "#9A3412")
-    ax_a.text(39.2, 6.8, "5 kb sequence clustering\ninto non-redundant families", fontsize=6.1, fontfamily="Arial", color="#334155", ha="center", va="center")
+            _draw_chevron_monomer(ax_a, 28.0 + c_i * 4.6, r_y, 4.25, 2.35, col_m)
+    # Multimer span bracket across 3 monomers
+    ax_a.plot([28.0, 28.0, 41.4, 41.4], [27.9, 27.1, 27.1, 27.9], color="#334155", lw=0.65, zorder=4)
+    ax_a.text(37.2, 22.7, "3×–5× phase span", fontsize=6.0, fontfamily="Arial", color="#475569", ha="center", va="center")
 
-    # Stage 3
-    ax_a.text(63.6, 39.8, "Nested insertion splitting", fontsize=6.4, fontweight="bold", fontfamily="Arial", color="#0F172A", ha="center")
-    _draw_chevron_monomer(ax_a, 53.8, 34.4, 3.2, 2.4, PALETTE["sat"])
-    _draw_chevron_monomer(ax_a, 57.1, 34.4, 2.5, 2.4, PALETTE["sat"])
-    _draw_ltr_element(ax_a, 59.7, 34.1, 8.2, 3.0, PALETTE["rep"], "#7C2D12")
-    _draw_chevron_monomer(ax_a, 68.0, 34.4, 2.5, 2.4, PALETTE["sat"])
-    _draw_chevron_monomer(ax_a, 70.6, 34.4, 3.0, 2.4, PALETTE["sat"])
-    ax_a.text(63.8, 38.0, "Nested retrotransposon", fontsize=6.0, fontfamily="Arial", color=PALETTE["rep"], ha="center")
-    ax_a.add_patch(patches.FancyArrowPatch(
-        (63.6, 33.4), (63.6, 27.6),
-        arrowstyle="-|>,head_length=3.5,head_width=2.1", color="#475569", lw=0.85,
+    ax_a.plot([27.2, 47.2], [20.5, 20.5], color="#E2E8F0", lw=0.7, zorder=2)
+
+    ax_a.text(27.2, 17.6, "REP families", fontsize=6.3, fontweight="bold", fontfamily="Arial", color=REP_COL_TERRA)
+    # Mini clustering dendrogram + stacked LTR templates
+    ax_a.plot([28.6, 27.6, 27.6, 28.6], [14.3, 14.3, 11.1, 11.1], color="#475569", lw=0.7, zorder=3)
+    ax_a.plot([27.6, 26.9, 26.9, 28.6], [12.7, 12.7, 7.9, 7.9], color="#475569", lw=0.7, zorder=3)
+    _draw_ltr_element(ax_a, 29.3, 13.2, 17.2, 2.2, REP_COL_TERRA, "#7C2D12")
+    _draw_ltr_element(ax_a, 29.3, 10.0, 15.2, 2.2, "#D98266", "#7C2D12")
+    _draw_ltr_element(ax_a, 29.3, 6.8, 16.4, 2.2, "#5C8374", "#2D4A40")
+    ax_a.text(37.2, 3.6, "5 kb de novo clusters", fontsize=6.0, fontfamily="Arial", color="#475569", ha="center", va="center")
+
+    # ------------------------------------------------------------------
+    # Stage 3: Base-pair atomization & divergence
+    # ------------------------------------------------------------------
+    ax_a.text(52.8, 37.8, "Nested split", fontsize=6.3, fontweight="bold", fontfamily="Arial", color="#0F172A")
+    ax_a.plot([52.5, 73.1], [33.98, 33.98], color="#CBD5E1", lw=0.85, zorder=2)
+    _draw_chevron_monomer(ax_a, 53.0, 32.8, 2.8, 2.35, SAT_COL_DARK)
+    _draw_chevron_monomer(ax_a, 56.0, 32.8, 2.8, 2.35, SAT_COL_DARK)
+    _draw_ltr_element(ax_a, 59.0, 32.6, 7.6, 2.75, REP_COL_TERRA, "#7C2D12")
+    _draw_chevron_monomer(ax_a, 66.8, 32.8, 2.8, 2.35, SAT_COL_DARK)
+    _draw_chevron_monomer(ax_a, 69.8, 32.8, 2.8, 2.35, SAT_COL_DARK)
+
+    for split_x in (59.0, 66.6):
+        ax_a.plot([split_x, split_x], [26.8, 32.4], color="#94A3B8", lw=0.6, ls="--", zorder=2)
+    ax_a.plot([62.8, 62.8], [31.9, 28.5], color="#475569", lw=0.85, zorder=4)
+    ax_a.add_patch(patches.Polygon(
+        [(62.15, 28.75), (63.45, 28.75), (62.8, 27.4)],
+        closed=True, facecolor="#475569", edgecolor="none", zorder=4,
     ))
-    ax_a.add_patch(patches.Rectangle((53.8, 24.0), 5.8, 2.6, facecolor=PALETTE["sat"], edgecolor="white", lw=0.6))
-    ax_a.add_patch(patches.Rectangle((59.6, 24.0), 8.3, 2.6, facecolor=PALETTE["rep"], edgecolor="white", lw=0.6))
-    ax_a.add_patch(patches.Rectangle((67.9, 24.0), 5.7, 2.6, facecolor=PALETTE["sat"], edgecolor="white", lw=0.6))
-    ax_a.text(63.6, 20.6, "Zero base-pair overlap", fontsize=6.2, fontweight="bold", fontfamily="Arial", color="#1E293B", ha="center")
-    xs3 = np.linspace(54.8, 72.4, 60)
-    ys3 = 11.2 + 4.2 * ((xs3 - 63.6) / 8.8) ** 2
-    ax_a.plot(xs3, ys3, color=PALETTE["centatom"], lw=1.25)
-    ax_a.fill_between(xs3, 10.2, ys3, color="#E0F2FE", alpha=0.8)
-    ax_a.text(63.6, 6.2, "Per-unit sequence divergence\nand structural completeness", fontsize=6.1, fontfamily="Arial", color="#334155", ha="center", va="center")
+    ax_a.add_patch(patches.Rectangle((53.0, 24.2), 6.0, 2.5, facecolor=SAT_COL_DARK, edgecolor="white", lw=0.6, zorder=3))
+    ax_a.add_patch(patches.Rectangle((59.0, 24.2), 7.6, 2.5, facecolor=REP_COL_TERRA, edgecolor="white", lw=0.6, zorder=3))
+    ax_a.add_patch(patches.Rectangle((66.6, 24.2), 6.0, 2.5, facecolor=SAT_COL_DARK, edgecolor="white", lw=0.6, zorder=3))
+    ax_a.text(62.8, 21.8, "0-bp overlap segments", fontsize=6.0, fontfamily="Arial", color="#475569", ha="center", va="center")
 
-    # Stage 4
-    ax_a.text(88.25, 39.8, "Cross-accession synteny & flux", fontsize=6.3, fontweight="bold", fontfamily="Arial", color="#6B21A8", ha="center")
-    ax_a.plot([78.8, 80.5, 80.5, 78.8], [35.6, 35.6, 31.8, 31.8], color="#334155", lw=0.85)
-    ax_a.plot([77.8, 80.5], [33.7, 33.7], color="#334155", lw=0.85)
-    ax_a.plot([77.8, 77.8, 80.5], [33.7, 28.0, 28.0], color="#334155", lw=0.85)
-    ax_a.add_patch(patches.Rectangle((81.3, 34.6), 9.5, 2.0, facecolor=PALETTE["sat"], edgecolor="none"))
-    ax_a.add_patch(patches.Rectangle((90.8, 34.6), 3.0, 2.0, facecolor=PALETTE["rep"], edgecolor="none"))
-    ax_a.add_patch(patches.Rectangle((81.3, 30.8), 9.2, 2.0, facecolor=PALETTE["sat"], edgecolor="none"))
-    ax_a.add_patch(patches.Rectangle((90.5, 30.8), 7.2, 2.0, facecolor=PALETTE["rep"], edgecolor="#7C2D12", lw=0.5))
-    ax_a.add_patch(patches.Rectangle((81.3, 27.0), 7.0, 2.0, facecolor="#0EA5E9", edgecolor="none"))
-    ax_a.add_patch(patches.Rectangle((88.3, 27.0), 2.5, 2.0, facecolor=PALETTE["rep"], edgecolor="none"))
-    ax_a.text(94.2, 29.3, "Burst", fontsize=6.0, fontfamily="Arial", color=PALETTE["rep"], ha="center")
-    bx = [81.5, 86.5, 91.5]
-    ax_a.bar(bx, [6.5, 8.8, 5.2], width=3.2, bottom=11.5, color=PALETTE["centatom"], alpha=0.85)
-    ax_a.bar(bx, [1.2, 4.2, 0.9], width=3.2, bottom=[18.0, 20.3, 16.7], color=PALETTE["rep"], alpha=0.9)
-    ax_a.plot([79.5, 95.5], [11.5, 11.5], color="#334155", lw=0.7)
-    ax_a.text(88.25, 6.2, "Family-constrained turnover\n& genealogy concordance", fontsize=6.1, fontfamily="Arial", color="#334155", ha="center", va="center")
+    ax_a.plot([52.8, 72.8], [19.6, 19.6], color="#E2E8F0", lw=0.7, zorder=2)
 
-    for x_left, x_right in [(26.5, 28.0), (50.4, 52.0), (75.2, 76.8)]:
-        ax_a.add_patch(patches.FancyArrowPatch(
-            (x_left, 24.5), (x_right, 24.5),
-            arrowstyle="-|>,head_length=3.6,head_width=2.2", color="#334155", lw=0.95,
-        ))
+    ax_a.text(52.8, 16.8, "Unit divergence", fontsize=6.3, fontweight="bold", fontfamily="Arial", color=SAT_COL_DARK)
+    xs3 = np.linspace(53.4, 72.2, 60)
+    ys3 = 8.4 + 4.4 * ((xs3 - 62.8) / 9.4) ** 2
+    rng_a = np.random.default_rng(7)
+    dot_x = np.linspace(53.8, 71.8, 26)
+    dot_y = 8.4 + 4.2 * ((dot_x - 62.8) / 9.4) ** 2 + rng_a.normal(0, 0.65, size=26)
+    dot_c = [REP_COL_TERRA if 59.0 <= dx_i <= 66.6 else SAT_COL_DARK for dx_i in dot_x]
+    ax_a.fill_between(xs3, np.maximum(6.8, ys3 - 1.1), ys3 + 1.1, color="#E2E8F0", alpha=0.8, zorder=2)
+    ax_a.scatter(dot_x, np.clip(dot_y, 7.0, 14.8), s=5.5, c=dot_c, alpha=0.65, edgecolors="none", zorder=3)
+    ax_a.plot(xs3, ys3, color="#0F172A", lw=1.1, zorder=4)
+    ax_a.text(62.8, 3.6, "Per-atom age (dJC)", fontsize=6.0, fontfamily="Arial", color="#475569", ha="center", va="center")
+
+    # ------------------------------------------------------------------
+    # Stage 4: Pan-centromere synteny & family-constrained turnover
+    # ------------------------------------------------------------------
+    ax_a.text(78.4, 37.8, "Synteny & bursts", fontsize=6.3, fontweight="bold", fontfamily="Arial", color="#0F172A")
+    # 3-accession tree + barcodes + Bezier synteny ribbons
+    ax_a.plot([80.4, 79.0, 79.0, 80.4], [34.4, 34.4, 30.0, 30.0], color="#334155", lw=0.75, zorder=3)
+    ax_a.plot([79.0, 78.1, 78.1, 80.4], [32.2, 32.2, 25.6, 25.6], color="#334155", lw=0.75, zorder=3)
+
+    # Ribbons between row 1 (y=33.5..35.3), row 2 (y=29.1..30.9), row 3 (y=24.7..26.5)
+    ax_a.add_patch(_bezier_band(81.2, 89.2, 33.5, 81.2, 88.8, 30.9, "#94A3B8", alpha=0.35, zorder=3))
+    ax_a.add_patch(_bezier_band(89.2, 92.2, 33.5, 88.8, 97.6, 30.9, REP_COL_TERRA, alpha=0.32, zorder=3))
+    ax_a.add_patch(_bezier_band(81.2, 88.8, 29.1, 81.2, 87.2, 26.5, "#94A3B8", alpha=0.35, zorder=3))
+    ax_a.add_patch(_bezier_band(88.8, 94.0, 29.1, 87.2, 90.4, 26.5, REP_COL_TERRA, alpha=0.24, zorder=3))
+
+    # Row 1
+    ax_a.add_patch(patches.Rectangle((81.2, 33.5), 8.0, 1.8, facecolor=SAT_COL_DARK, edgecolor="none", zorder=4))
+    ax_a.add_patch(patches.Rectangle((89.2, 33.5), 3.0, 1.8, facecolor=REP_COL_TERRA, edgecolor="none", zorder=4))
+    # Row 2 (lineage burst)
+    ax_a.add_patch(patches.Rectangle((81.2, 29.1), 7.6, 1.8, facecolor=SAT_COL_DARK, edgecolor="none", zorder=4))
+    ax_a.add_patch(patches.Rectangle((88.8, 29.1), 8.8, 1.8, facecolor=REP_COL_TERRA, edgecolor="#7C2D12", lw=0.45, zorder=4))
+    # Row 3
+    ax_a.add_patch(patches.Rectangle((81.2, 24.7), 6.0, 1.8, facecolor="#4F83B6", edgecolor="none", zorder=4))
+    ax_a.add_patch(patches.Rectangle((87.2, 24.7), 3.2, 1.8, facecolor="#5C8374", edgecolor="none", zorder=4))
+    ax_a.text(88.4, 22.1, "Reciprocal synteny", fontsize=6.0, fontfamily="Arial", color="#475569", ha="center", va="center")
+
+    ax_a.plot([78.4, 98.4], [19.9, 19.9], color="#E2E8F0", lw=0.7, zorder=2)
+
+    ax_a.text(78.4, 17.1, "Bidirectional flux", fontsize=6.3, fontweight="bold", fontfamily="Arial", color="#5C8374")
+    # Horizontal bidirectional gain/loss bars around x0 = 86.8
+    x_zero = 86.8
+    for by_f, loss_w, gain_w in [(13.4, 3.6, 9.2), (10.3, 2.2, 5.8), (7.2, 5.8, 2.4)]:
+        ax_a.add_patch(patches.Rectangle((x_zero - loss_w, by_f), loss_w, 2.0, facecolor=LOSS_COL, alpha=0.88, edgecolor="none", zorder=3))
+        ax_a.add_patch(patches.Rectangle((x_zero, by_f), gain_w, 2.0, facecolor=REP_COL_TERRA, alpha=0.90, edgecolor="none", zorder=3))
+    ax_a.plot([x_zero, x_zero], [6.5, 16.0], color="#334155", lw=0.75, zorder=4)
+    ax_a.text(88.4, 3.6, "−Loss  |  +Gain (Mb)", fontsize=6.0, fontfamily="Arial", color="#475569", ha="center", va="center")
 
     # Panels B & C: Whole-chromosome dual-signal scans
     mid_gs = gridspec.GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[1], wspace=0.30)
@@ -338,7 +525,7 @@ def make_fig1() -> None:
     ax_b.set_ylabel("Normalized signal")
     ax_b.set_title("Arabidopsis Chr4 (satellite, 21.6 Mb)", loc="left")
     ax_b.text(
-        10.8, 0.50, "4.20-6.98 Mb\nIoU = 0.998",
+        10.8, 0.50, "4.20–6.98 Mb\nIoU = 0.998",
         fontsize=6.7, fontfamily="Arial", color=PALETTE["dark"],
         bbox=dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor="#CBD5E1", lw=0.55),
     )
@@ -364,7 +551,7 @@ def make_fig1() -> None:
     ax_c.set_ylabel("15-mer redundancy")
     ax_c.set_title("Wheat Kronos 2A (retrotransposon, 803.5 Mb)", loc="left")
     ax_c.text(
-        405, 0.50, "343.7-353.5 Mb\nIoU = 0.873",
+        405, 0.50, "343.7–353.5 Mb\nIoU = 0.873",
         fontsize=6.7, fontfamily="Arial", color=PALETTE["dark"],
         bbox=dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor="#CBD5E1", lw=0.55),
     )
@@ -651,9 +838,9 @@ def make_fig2() -> None:
                 ax_b.text(0.03, y + offset, "Timeout", fontsize=6.3, color=col, va="center", fontfamily="Arial")
             elif pd.isna(c_iou) and pd.notna(w_iou):
                 ax_b.scatter([w_iou], [y + offset], color=col, edgecolor=col, s=28, marker=marker, zorder=5)
-                ax_b.text(w_iou, y + offset + 0.23, "Point->0.66", fontsize=6.2, color=col, va="bottom", ha="center", fontfamily="Arial")
+                ax_b.text(w_iou, y + offset + 0.23, "Point→0.66", fontsize=6.2, color=col, va="bottom", ha="center", fontfamily="Arial")
 
-    ax_b.scatter([], [], color="white", edgecolor="#334155", s=24, marker="o", label="Local crop (+/-5 Mb)")
+    ax_b.scatter([], [], color="white", edgecolor="#334155", s=24, marker="o", label="Local crop (±5 Mb)")
     ax_b.scatter([], [], color="#334155", s=24, marker="o", label="Complete chrX")
     ax_b.scatter([], [], color="#334155", s=24, marker="s", label="Complete wheat 2A")
     ax_b.plot([], [], color=PALETTE["centatom"], lw=1.5, label="Human chrX")
@@ -798,7 +985,7 @@ def make_fig3() -> None:
 
     for p_idx, (chrom, let, title_txt, xlim_mb) in enumerate([
         ("Chr4", "A", "CEN4 physical architecture (8 accessions)", 7.8),
-        ("Chr5", "B", "CEN5 ATHILA invasion polymorphism", 8.0),
+        ("Chr5", "B", "CEN5 ATHILA invasion polymorphism", 8.6),
     ]):
         ax = fig.add_subplot(top_gs[p_idx])
         y_vals = np.arange(len(accs_8))[::-1]
@@ -1114,17 +1301,18 @@ def make_fig4() -> None:
     ax_d.bar(x12 - w12 / 2, cento_kb, width=w12, color=SAT_COL_DARK, label="CentO satellite array")
     ax_d.bar(x12 + w12 / 2, spill_kb, width=w12, color=PALETTE["truth"], label="Non-CentO CENH3 spillover")
     ax_d.axhline(250, color="#64748B", ls=":", lw=0.8)
-    ax_d.text(5.5, 980, "Dashed line: 250 kb CentO", ha="center", va="center", fontsize=6.1, fontfamily="Arial",
+    ax_d.text(5.5, 980, "Dotted line: 250 kb CentO", ha="center", va="center", fontsize=6.1, fontfamily="Arial",
               color="#475569", bbox=dict(boxstyle="round,pad=0.18", facecolor="white", edgecolor="#CBD5E1", lw=0.5))
     for idx in (3, 4, 6, 7):  # Chr4, Chr5, Chr7, Chr8
         pct_sp = int(round(dt_ord.iloc[idx]["cenh3_spillover_pct"]))
-        ax_d.text(x12[idx] + w12 / 2 + (0.14 if idx == 6 else 0.0), spill_kb[idx] + 22, f"{pct_sp}%", ha="center", va="bottom",
+        y_lbl = (max(spill_kb[idx], cento_kb[idx]) + 32) if idx == 6 else (spill_kb[idx] + 22)
+        ax_d.text(x12[idx] + w12 / 2, y_lbl, f"{pct_sp}%", ha="center", va="bottom",
                   fontsize=6.0, fontweight="bold", fontfamily="Arial", color="#92400E")
     ax_d.set_xticks(x12)
     ax_d.set_xticklabels([f"Chr{i}" for i in range(1, 13)], fontsize=6.3, rotation=38, ha="right")
     ax_d.set_ylim(0, 1350)
     ax_d.set_ylabel("Physical span in Nipponbare (kb)")
-    ax_d.set_title("CENH3 spills into CRR when CentO shrinks", loc="left")
+    ax_d.set_title("CENH3 spills into CRR when CentO < 250 kb", loc="left")
     ax_d.legend(loc="upper left", fontsize=6.2, frameon=False)
     despine(ax_d)
     add_panel_label(ax_d, "D", x=-0.20, y=1.06)
@@ -1505,7 +1693,7 @@ def make_fig5() -> None:
     tv_6a_net = (tv_6a["Creation_Mb"] - tv_6a["Destruction_Mb"]).sort_values()
     ord_6a = tv_6a_net.index.tolist()
     y_pos6 = np.arange(len(ord_6a))
-    ax_g.barh(y_pos6, -tv_6a.loc[ord_6a, "Destruction_Mb"].values, height=0.58, color=LOSS_COL, label="Lost (-Mb)")
+    ax_g.barh(y_pos6, -tv_6a.loc[ord_6a, "Destruction_Mb"].values, height=0.58, color=LOSS_COL, label="Lost (−Mb)")
     ax_g.barh(y_pos6, tv_6a.loc[ord_6a, "Creation_Mb"].values, height=0.58, color=REP_COL_TERRA, label="Gained (+Mb)")
     ax_g.scatter(tv_6a_net.values, y_pos6, s=13, marker="D", color="#0F172A", zorder=4)
     ax_g.axvline(0.0, color="#0F172A", lw=0.6)
@@ -1560,7 +1748,7 @@ def make_fig6() -> None:
         im_arr = mpimg.imread(fish_dir / img_name)
         ax_im.imshow(im_arr)
         h_px, w_px = im_arr.shape[:2]
-        # Editable live Arial overlay label + exact 10 um vector scalebar (0.2044 of panel width)
+        # Editable live Arial overlay label + exact 10 μm vector scalebar (0.2044 of panel width)
         ax_im.text(0.05 * w_px, 0.06 * h_px, tag_txt, fontsize=7.0, fontweight="bold", fontfamily="Arial",
                    color=tag_col, va="top", ha="left")
         ax_im.text(0.05 * w_px, 0.14 * h_px, "DAPI", fontsize=6.4, fontweight="bold", fontfamily="Arial",
@@ -1569,7 +1757,7 @@ def make_fig6() -> None:
         sb_x0 = 0.74 * w_px
         sb_y = 0.93 * h_px
         ax_im.plot([sb_x0, sb_x0 + sb_w], [sb_y, sb_y], color="white", lw=2.0, solid_capstyle="butt")
-        ax_im.text(sb_x0 + 0.5 * sb_w, sb_y - 0.035 * h_px, "10 um", fontsize=6.3, fontweight="bold",
+        ax_im.text(sb_x0 + 0.5 * sb_w, sb_y - 0.035 * h_px, "10 μm", fontsize=6.3, fontweight="bold",
                    fontfamily="Arial", color="white", ha="center", va="bottom")
         ax_im.set_xticks([])
         ax_im.set_yticks([])
@@ -1592,7 +1780,7 @@ def make_fig6() -> None:
     ax_c.set_yticklabels(s_accs, fontsize=7.0)
     ax_c.set_xticks(range(20))
     ax_c.set_xticklabels([f"{i}" for i in range(1, 21)], fontsize=6.1)
-    ax_c.set_xlabel("Soybean chromosome (1-20; red boxes: repositioned ENCs)", fontsize=6.8)
+    ax_c.set_xlabel("Soybean chromosome (1–20; red boxes: repositioned ENCs)", fontsize=6.8)
     ax_c.set_title("Physical CentGm arrays across 80 chromosomes (Mb)", loc="left", fontsize=7.4)
     cb_s = fig.colorbar(im_s, ax=ax_c, fraction=0.042, pad=0.03)
     cb_s.ax.tick_params(labelsize=6.2)
@@ -1777,6 +1965,196 @@ def make_fig6() -> None:
     save_pub_figure(fig, MAIN_FIG_DIR / "Fig6_Soybean_Repositioning_and_FISH")
 
 
+# ==============================================================================
+# GRAPHICAL ABSTRACT (NAR 5:2 Landscape: 7.5 x 3.0 in = 190.5 x 76.2 mm)
+# ==============================================================================
+def make_graphical_abstract() -> None:
+    fig = plt.figure(figsize=(7.88, 3.08))
+    ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
+    ax.set_xlim(0, 125)
+    ax.set_ylim(0, 50)
+    ax.axis("off")
+
+    # Exact 5:2 invisible anchors + clean airy outer card
+    ax.plot([0.0, 125.0], [0.0, 50.0], alpha=0.0)
+    ax.add_patch(patches.FancyBboxPatch(
+        (0.6, 0.6), 123.8, 48.8, boxstyle="round,pad=0.0,rounding_size=1.5",
+        facecolor="#FFFFFF", edgecolor="#CBD5E1", linewidth=0.8, zorder=0,
+    ))
+
+    # Minimalist top brand header (clean white, no dark banner)
+    ax.text(2.4, 47.2, "CentAtom", fontsize=8.2, fontweight="bold", fontfamily="Arial", color="#0F172A", va="center")
+    ax.plot([15.2, 15.2], [45.9, 48.3], color="#CBD5E1", lw=0.8)
+    ax.text(
+        16.8, 47.2,
+        "Annotation-free centromere resolution across chromosomes and pangenomes",
+        fontsize=6.6, fontfamily="Arial", color="#475569", va="center",
+    )
+
+    # Three modular 5:2 columns
+    col_specs = [
+        (2.2, 37.6, "1", "Dual-Signal Localization", SAT_COL_DARK, "#EFF4F9"),
+        (43.2, 37.6, "2", "Nested Repeat Atomization", REP_COL_TERRA, "#FBF2EE"),
+        (84.2, 38.6, "3", "Pan-Centromere Insights (360 chrs)", "#2A7B6F", "#EFF7F5"),
+    ]
+    for cx, cw, cnum, ctitle, cacc, chbg in col_specs:
+        _draw_step_card(
+            ax, cx, 2.0, cw, 42.6, cnum, ctitle,
+            accent=cacc, header_bg=chbg, header_h=5.5,
+            badge_diam_in=0.175, title_fs=6.8,
+        )
+
+    # Crisp geometric flow arrows between columns
+    for cx_arr in (41.5, 82.5):
+        _draw_flow_arrow(ax, cx_arr, 21.0, size_in=0.125, color="#475569")
+
+    # ==================================================================
+    # Column 1: Whole-chromosome dual-signal localization
+    # ==================================================================
+    ax.text(21.0, 36.8, "Complete chromosome FASTA (20–875 Mb)", fontsize=6.2, fontweight="bold", fontfamily="Arial", color="#1E293B", ha="center")
+    ax.add_patch(patches.FancyBboxPatch((4.4, 32.8), 14.0, 2.4, boxstyle="round,pad=0.0,rounding_size=1.1", facecolor="#E2E8F0", edgecolor="#64748B", lw=0.7, zorder=2))
+    ax.add_patch(patches.FancyBboxPatch((21.6, 32.8), 16.0, 2.4, boxstyle="round,pad=0.0,rounding_size=1.1", facecolor="#E2E8F0", edgecolor="#64748B", lw=0.7, zorder=2))
+    for sx_t in (7.4, 12.8, 28.0, 33.4):
+        ax.add_patch(patches.Rectangle((sx_t, 33.15), 1.4, 1.7, facecolor="#94A3B8", edgecolor="none", alpha=0.8, zorder=3))
+    ax.add_patch(patches.Polygon(
+        [(18.4, 32.95), (20.0, 33.7), (21.6, 32.95), (21.6, 35.05), (20.0, 34.3), (18.4, 35.05)],
+        closed=True, facecolor="#FDE68A", edgecolor="#B45309", lw=0.75, zorder=3,
+    ))
+
+    # Satellite monomer gate (rejects SSR spike, isolates array)
+    ax.text(4.4, 29.6, "Satellite gate (80–2,000 bp)", fontsize=6.2, fontweight="bold", fontfamily="Arial", color=SAT_COL_DARK)
+    xs_c1 = np.linspace(4.4, 37.4, 120)
+    ssr_spike = 21.4 + 4.1 * np.exp(-0.5 * ((xs_c1 - 7.8) / 0.85) ** 2)
+    sat_plat = 21.4 + 4.6 / (1.0 + np.exp(-(xs_c1 - 15.0) * 2.8)) * (1.0 / (1.0 + np.exp((xs_c1 - 29.0) * 2.8)))
+    ax.plot(xs_c1, ssr_spike, color="#94A3B8", lw=0.8, ls=":", zorder=2)
+    ax.text(7.8, 26.3, "SSR", fontsize=6.0, fontfamily="Arial", color="#64748B", ha="center")
+    ax.fill_between(xs_c1, 21.3, sat_plat, color="#DBEAFE", alpha=0.88, zorder=2)
+    ax.plot(xs_c1, sat_plat, color=SAT_COL_DARK, lw=1.2, zorder=3)
+    for m_i in range(5):
+        _draw_chevron_monomer(ax, 15.8 + m_i * 2.55, 26.6, 2.3, 1.9, SAT_COL_DARK)
+
+    # Retrotransposon contrast + mini self-similarity triangle
+    ax.text(4.4, 18.2, "k-mer contrast & 3-step fit", fontsize=6.2, fontweight="bold", fontfamily="Arial", color=REP_COL_TERRA)
+    _draw_mini_selfsim_triangle(ax, 4.6, 9.6, 11.2, 7.0, n=7)
+    xs_te = np.linspace(17.6, 37.4, 90)
+    ys_te = 9.8 + 5.8 * np.exp(-0.5 * ((xs_te - 27.5) / 2.25) ** 2)
+    step_te = np.where((xs_te >= 24.1) & (xs_te <= 30.9), 14.2, 10.2)
+    ax.fill_between(xs_te, 9.6, ys_te, color="#FDE8DF", alpha=0.9, zorder=2)
+    ax.plot(xs_te, ys_te, color=REP_COL_TERRA, lw=1.15, zorder=3)
+    ax.step(xs_te, step_te, where="mid", color="#0F172A", lw=0.9, zorder=4)
+
+    # Compact efficiency badge
+    ax.add_patch(patches.FancyBboxPatch(
+        (4.2, 3.5), 33.6, 4.0, boxstyle="round,pad=0.0,rounding_size=0.85",
+        facecolor="#F1F5F9", edgecolor="#E2E8F0", lw=0.65, zorder=2,
+    ))
+    ax.text(21.0, 5.5, "10 s – 2 min  •  ≤1.7 GB RAM  •  Annotation-free", fontsize=6.05, fontweight="bold", fontfamily="Arial", color="#334155", ha="center", va="center", zorder=3)
+
+    # ==================================================================
+    # Column 2: De novo library + zero-overlap nested repeat atomization
+    # ==================================================================
+    ax.text(62.0, 36.8, "Nested satellite & LTR architecture", fontsize=6.2, fontweight="bold", fontfamily="Arial", color="#1E293B", ha="center")
+    ax.plot([45.2, 78.8], [32.9, 32.9], color="#CBD5E1", lw=0.9, zorder=2)
+    for m_i in range(3):
+        _draw_chevron_monomer(ax, 45.8 + m_i * 3.55, 31.5, 3.25, 2.8, SAT_COL_DARK)
+    _draw_ltr_element(ax, 56.8, 31.2, 10.4, 3.4, REP_COL_TERRA, "#7C2D12")
+    for m_i in range(3):
+        _draw_chevron_monomer(ax, 67.6 + m_i * 3.55, 31.5, 3.25, 2.8, "#4F83B6")
+
+    for sx_sp in (56.8, 67.2):
+        ax.plot([sx_sp, sx_sp], [24.2, 31.0], color="#94A3B8", lw=0.65, ls="--", zorder=2)
+    ax.plot([62.0, 62.0], [30.6, 26.2], color="#475569", lw=0.9, zorder=4)
+    ax.add_patch(patches.Polygon(
+        [(61.2, 26.5), (62.8, 26.5), (62.0, 24.9)],
+        closed=True, facecolor="#475569", edgecolor="none", zorder=4,
+    ))
+
+    # Zero-overlap flush segments
+    ax.add_patch(patches.Rectangle((45.8, 21.1), 11.0, 3.0, facecolor=SAT_COL_DARK, edgecolor="white", lw=0.7, zorder=3))
+    ax.add_patch(patches.Rectangle((56.8, 21.1), 10.4, 3.0, facecolor=REP_COL_TERRA, edgecolor="white", lw=0.7, zorder=3))
+    ax.add_patch(patches.Rectangle((67.2, 21.1), 11.0, 3.0, facecolor="#4F83B6", edgecolor="white", lw=0.7, zorder=3))
+    ax.text(51.3, 22.6, "SAT I", fontsize=6.0, fontweight="bold", fontfamily="Arial", color="white", ha="center", va="center", zorder=4)
+    ax.text(62.0, 22.6, "LTR", fontsize=6.0, fontweight="bold", fontfamily="Arial", color="white", ha="center", va="center", zorder=4)
+    ax.text(72.7, 22.6, "SAT II", fontsize=6.0, fontweight="bold", fontfamily="Arial", color="white", ha="center", va="center", zorder=4)
+    ax.text(62.0, 18.4, "0-bp overlap base-pair barcode", fontsize=6.15, fontweight="bold", fontfamily="Arial", color="#0F172A", ha="center")
+
+    ax.plot([45.6, 78.4], [16.5, 16.5], color="#E2E8F0", lw=0.7, zorder=2)
+
+    # Dual divergence profile: array homogenization vs young TE burst
+    xd = np.linspace(46.4, 77.6, 80)
+    yd_sat = 8.0 + 4.4 * ((xd - 62.0) / 15.6) ** 2
+    xd_ltr = np.linspace(51.5, 72.5, 60)
+    yd_ltr = 13.8 - 5.4 * np.exp(-0.5 * ((xd_ltr - 62.0) / 3.4) ** 2)
+    ax.fill_between(xd, 7.4, yd_sat, color="#DBEAFE", alpha=0.65, zorder=2)
+    ax.plot(xd, yd_sat, color=SAT_COL_DARK, lw=1.2, zorder=3)
+    ax.plot(xd_ltr, yd_ltr, color=REP_COL_TERRA, lw=1.25, ls="--", zorder=4)
+    ax.text(51.2, 14.3, "Young LTR", fontsize=6.0, fontweight="bold", fontfamily="Arial", color=REP_COL_TERRA, ha="left")
+    ax.text(77.4, 13.1, "SAT", fontsize=6.0, fontweight="bold", fontfamily="Arial", color=SAT_COL_DARK, ha="right")
+    ax.text(62.0, 4.8, "Homogenization vs young bursts (dJC)", fontsize=6.05, fontfamily="Arial", color="#334155", ha="center", va="center")
+
+    # ==================================================================
+    # Column 3: Four biological vignettes with miniature illustrations
+    # ==================================================================
+    vignettes = [
+        (30.9, "#1D4ED8", "Arabidopsis (n = 40)", "CEN4 split & ATHILA"),
+        (21.8, "#0F766E", "Rice T2T (n = 72)", "CENH3 spillover"),
+        (12.7, "#B45309", "Wheat (n = 168)", "Synteny & bursts"),
+        (3.6, "#9F1239", "Soybean (n = 80)", "ENC repositioning"),
+    ]
+    for vy, vcol, vhead, vsub in vignettes:
+        ax.add_patch(patches.FancyBboxPatch(
+            (86.0, vy), 35.0, 7.8, boxstyle="round,pad=0.0,rounding_size=0.85",
+            facecolor="#FAFBFD", edgecolor="#E2E8F0", lw=0.65, zorder=2,
+        ))
+        ax.add_patch(patches.Rectangle((86.0, vy + 0.75), 1.1, 6.3, facecolor=vcol, edgecolor="none", zorder=3))
+        ax.text(88.1, vy + 5.25, vhead, fontsize=6.25, fontweight="bold", fontfamily="Arial", color=vcol, va="center", zorder=4)
+        ax.text(88.1, vy + 2.35, vsub, fontsize=6.0, fontfamily="Arial", color="#475569", va="center", zorder=4)
+
+    # Mini-graphic 1 (Arabidopsis: bipartite CEN178 + central ATHILA ticks)
+    y_g1 = 30.9 + 2.7
+    ax.add_patch(patches.Rectangle((106.2, y_g1), 6.0, 2.4, facecolor="#1D4ED8", edgecolor="none", zorder=3))
+    ax.add_patch(patches.Rectangle((112.2, y_g1), 2.2, 2.4, facecolor=REP_COL_TERRA, edgecolor="none", zorder=3))
+    ax.add_patch(patches.Rectangle((114.4, y_g1), 5.2, 2.4, facecolor="#60A5FA", edgecolor="none", zorder=3))
+    for tx_a in (110.8, 115.6):
+        ax.add_patch(patches.Rectangle((tx_a, y_g1), 0.55, 2.4, facecolor=REP_COL_TERRA, edgecolor="none", zorder=4))
+
+    # Mini-graphic 2 (Rice: short CentO + flanking CRR + golden CENH3 spillover dome)
+    y_g2 = 21.8 + 1.6
+    ax.add_patch(patches.Rectangle((106.2, y_g2), 13.4, 1.5, facecolor="#E2E8F0", edgecolor="none", zorder=3))
+    ax.add_patch(patches.Rectangle((108.0, y_g2), 3.4, 1.5, facecolor=SAT_COL_DARK, edgecolor="none", zorder=4))
+    ax.add_patch(patches.Rectangle((111.4, y_g2), 6.8, 1.5, facecolor=REP_COL_TERRA, alpha=0.85, edgecolor="none", zorder=4))
+    xr_cen = np.linspace(107.2, 118.2, 50)
+    yr_cen = y_g2 + 1.5 + 3.3 * np.exp(-0.5 * ((xr_cen - 112.4) / 2.2) ** 2)
+    ax.fill_between(xr_cen, y_g2 + 1.5, yr_cen, color="#FDE68A", alpha=0.82, zorder=3)
+    ax.plot(xr_cen, yr_cen, color="#D97706", lw=1.05, zorder=5)
+
+    # Mini-graphic 3 (Wheat: mini tree + two tracks + visible Bezier synteny + Cereba burst)
+    y_g3_top, y_g3_bot = 12.7 + 5.1, 12.7 + 1.4
+    ax.plot([106.0, 105.0, 105.0, 106.0], [y_g3_top + 0.65, y_g3_top + 0.65, y_g3_bot + 0.65, y_g3_bot + 0.65], color="#475569", lw=0.65, zorder=4)
+    ax.add_patch(_bezier_band(106.5, 112.7, y_g3_top, 106.5, 112.3, y_g3_bot + 1.3, "#94A3B8", alpha=0.40, zorder=3))
+    ax.add_patch(_bezier_band(112.7, 115.1, y_g3_top, 112.3, 119.6, y_g3_bot + 1.3, REP_COL_TERRA, alpha=0.38, zorder=3))
+    ax.add_patch(patches.Rectangle((106.5, y_g3_top), 6.2, 1.3, facecolor=SAT_COL_DARK, edgecolor="none", zorder=4))
+    ax.add_patch(patches.Rectangle((112.7, y_g3_top), 2.4, 1.3, facecolor=REP_COL_TERRA, edgecolor="none", zorder=4))
+    ax.add_patch(patches.Rectangle((106.5, y_g3_bot), 5.8, 1.3, facecolor=SAT_COL_DARK, edgecolor="none", zorder=4))
+    ax.add_patch(patches.Rectangle((112.3, y_g3_bot), 7.3, 1.3, facecolor=REP_COL_TERRA, edgecolor="#7C2D12", lw=0.4, zorder=4))
+
+    # Mini-graphic 4 (Soybean: retained CentGm paleocentromere + curved CENH3 jump to ENC)
+    y_g4 = 3.6 + 1.5
+    ax.add_patch(patches.FancyBboxPatch((106.2, y_g4), 13.4, 1.5, boxstyle="round,pad=0.0,rounding_size=0.6", facecolor="#E2E8F0", edgecolor="#64748B", lw=0.5, zorder=3))
+    ax.add_patch(patches.Rectangle((114.6, y_g4), 3.8, 1.5, facecolor=SAT_COL_DARK, edgecolor="none", zorder=4))
+    xs_enc = np.linspace(106.8, 111.6, 40)
+    ys_enc = y_g4 + 1.5 + 2.9 * np.exp(-0.5 * ((xs_enc - 109.2) / 0.95) ** 2)
+    ax.fill_between(xs_enc, y_g4 + 1.5, ys_enc, color="#FECDD3", alpha=0.85, zorder=3)
+    ax.plot(xs_enc, ys_enc, color="#BE123C", lw=1.05, zorder=5)
+    ax.annotate(
+        "", xy=(110.2, y_g4 + 3.5), xytext=(116.5, y_g4 + 1.8),
+        arrowprops=dict(arrowstyle="-|>,head_length=0.35,head_width=0.22", color="#BE123C", lw=1.0, ls="--", connectionstyle="arc3,rad=0.42"),
+        zorder=6,
+    )
+
+    save_pub_figure(fig, MAIN_FIG_DIR / "Graphical_Abstract")
+
+
 def main() -> None:
     configure_matplotlib()
     make_fig1()
@@ -1785,7 +2163,8 @@ def main() -> None:
     make_fig4()
     make_fig5()
     make_fig6()
-    print("Main Figures 1-6 generated and validated successfully.")
+    make_graphical_abstract()
+    print("Main Figures 1-6 and Graphical Abstract generated and validated successfully.")
 
 
 if __name__ == "__main__":

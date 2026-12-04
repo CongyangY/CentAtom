@@ -3,8 +3,8 @@
 Complete All-Chromosome & Native CentAtom Plot Coverage:
 - Fig S1: 5-species CentAtom signature portrait (barcodes, 12-mer monomer spacing, divergence, gradient) + class purity & sensitivity.
 - Fig S2: 173-centromere component ablation & SSR false-call rescue.
-- Fig S3: 42-chromosome uncropped whole-chromosome CentAtom signature & B-subgenome megasatellite diagnosis.
-- Fig S4: 27-sequence 6-tool benchmark, single-thread efficiency & CentroMiner candidate fragmentation diagnosis.
+- Fig S3: 27-sequence 6-tool benchmark, single-thread efficiency & CentroMiner candidate fragmentation diagnosis.
+- Fig S4: 42-chromosome uncropped whole-chromosome CentAtom signature & B-subgenome megasatellite diagnosis.
 - Fig S5: ALL 5 Arabidopsis chromosomes x 8 accessions (40 centromeres) physical repeat barcodes & published CEN178 domains.
 - Fig S6: ALL 5 Arabidopsis chromosomes native centatom plot divergence spectra & 40-centromere pairwise distance matrix.
 - Fig S7: ALL 12 Nipponbare Rice T2T chromosomes dual-strip refinement + CentO vs CENH3 spillover & Chr9 NOR diagnostic.
@@ -452,8 +452,8 @@ def make_figs2() -> None:
     le5 = [int((sub_07[sub_07["chrom"] == c]["Rel_Boundary_Error_pct"] <= 5.0).sum()) for c in chrs]
     le10 = [int((sub_07[sub_07["chrom"] == c]["Rel_Boundary_Error_pct"] <= 10.0).sum()) for c in chrs]
     x = np.arange(len(chrs))
-    ax_d.bar(x, le10, width=0.58, color="#BAE6FD", edgecolor=PALETTE["centatom"], lw=0.6, label="<=10% error")
-    ax_d.bar(x, le5, width=0.58, color=PALETTE["centatom"], label="<=5% error")
+    ax_d.bar(x, le10, width=0.58, color="#BAE6FD", edgecolor=PALETTE["centatom"], lw=0.6, label="≤10% error")
+    ax_d.bar(x, le5, width=0.58, color=PALETTE["centatom"], label="≤5% error")
     ax_d.set_xticks(x)
     ax_d.set_xticklabels(chrs, fontsize=6.8)
     ax_d.set_ylim(0, 13.5)
@@ -467,7 +467,7 @@ def make_figs2() -> None:
 
 
 # ==============================================================================
-# FIG S3: 42-Chromosome Uncropped Whole-Chromosome Signature
+# FIG S4: 42-Chromosome Uncropped Whole-Chromosome Signature
 # ==============================================================================
 def _source_profile(path: Path, sample: str, chrom: str, signal: str) -> tuple[list[float], list[float]]:
     midpoints, values = [], []
@@ -506,7 +506,7 @@ def _plot_whole_call(ax: plt.Axes, row: pd.Series, run_dir: Path, overview: bool
     despine(ax)
 
 
-def make_figs3() -> None:
+def make_figs4() -> None:
     wc_dir = CENTATOM_ROOT / "benchmarks/whole_chrom_benchmark"
     wc = pd.read_csv(wc_dir / "whole_chromosome_per_sequence.tsv", sep="\t")
     pairs = pd.read_csv(wc_dir / "paired_centered_inputs.tsv", sep="\t")
@@ -650,7 +650,7 @@ def make_figs3() -> None:
     ax_e2 = fig.add_subplot(bot_gs[1])
     miss_lbl = [f"{r['sample']} {r['chrom']}" for _, r in miss.iterrows()]
     y_m = np.arange(len(miss))[::-1]
-    ax_e2.barh(y_m, miss["monomer_supported"], height=0.54, color=PALETTE["sat"], label="80-2,000 bp")
+    ax_e2.barh(y_m, miss["monomer_supported"], height=0.54, color=PALETTE["sat"], label="80–2,000 bp")
     ax_e2.barh(y_m, miss["unresolved"], left=miss["monomer_supported"], height=0.54, color="#CBD5E1", label="Unresolved")
     ax_e2.set_yticks(y_m)
     ax_e2.set_yticklabels(miss_lbl, fontsize=6.5)
@@ -661,13 +661,13 @@ def make_figs3() -> None:
     despine(ax_e2)
     add_panel_label(ax_e2, "F", x=-0.28, y=1.14)
 
-    save_pub_figure(fig, SUPP_FIG_DIR / "FigS3_WholeChrom_42Panel_Signature")
+    save_pub_figure(fig, SUPP_FIG_DIR / "FigS4_WholeChrom_42Panel_Signature")
 
 
 # ==============================================================================
-# FIG S4: Shared 27-Sequence Peer Benchmark & CentroMiner Fragmentation
+# FIG S3: Shared 27-Sequence Peer Benchmark & CentroMiner Fragmentation
 # ==============================================================================
-def make_figs4() -> None:
+def make_figs3() -> None:
     ps_sum = pd.read_csv(CENTATOM_ROOT / "benchmarks/peer_benchmark/peer_benchmark_summary.tsv", sep="\t")
     ct = pd.read_csv(CENTATOM_ROOT / "benchmarks/peer_benchmark/controlled_timing.tsv", sep="\t")
     ps27 = pd.read_csv(CENTATOM_ROOT / "benchmarks/peer_benchmark/peer_benchmark_per_sequence.tsv", sep="\t")
@@ -773,7 +773,7 @@ def make_figs4() -> None:
     despine(ax_d)
     add_panel_label(ax_d, "D", x=-0.18, y=1.10)
 
-    save_pub_figure(fig, SUPP_FIG_DIR / "FigS4_Shared27_and_CentroMiner_Diagnosis")
+    save_pub_figure(fig, SUPP_FIG_DIR / "FigS3_Shared27_and_CentroMiner_Diagnosis")
 
 
 # ==============================================================================
@@ -1216,7 +1216,7 @@ def make_figs11() -> None:
         loss_v = -sub["Destruction_Mb"].values
         gain_v = sub["Creation_Mb"].values
         net_v = gain_v + loss_v
-        ax.barh(y, loss_v, height=0.62, color=LOSS_COL, label="Lost vs wild (-Mb)" if idx_c == 0 else "")
+        ax.barh(y, loss_v, height=0.62, color=LOSS_COL, label="Lost vs wild (−Mb)" if idx_c == 0 else "")
         ax.barh(y, gain_v, height=0.62, color=GAIN_COL, label="Gained vs wild (+Mb)" if idx_c == 0 else "")
         ax.scatter(net_v, y, s=10, marker="D", color="#0F172A", zorder=4, label="Net change (Mb)" if idx_c == 0 else "")
         ax.axvline(0.0, color="#0F172A", lw=0.6)
@@ -1326,7 +1326,7 @@ def make_figs12() -> None:
     lim = float(np.abs(val_mat).max())
     hm = ax_d.pcolormesh(val_mat, cmap=LinearSegmentedColormap.from_list("nc", ["#865682", "#FCFAF9", "#CF8135"]), vmin=-lim, vmax=lim, shading="flat", lw=0.4, edgecolors="white")
     ax_d.set_xticks(np.arange(6) + 0.5)
-    ax_d.set_xticklabels(["<=0.03", "0.03-0.08", ">0.08"] * 2, fontsize=6.0)
+    ax_d.set_xticklabels(["≤0.03", "0.03–0.08", ">0.08"] * 2, fontsize=6.0)
     ax_d.set_yticks(np.arange(len(top_cls)) + 0.5)
     ax_d.set_yticklabels([_bio_cluster_label(c) for c in top_cls], fontsize=6.2)
     ax_d.set_ylim(len(top_cls), 0)

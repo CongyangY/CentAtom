@@ -113,7 +113,7 @@ def build_all_tables() -> list[tuple[str, str, str, str, list[tuple[str | None, 
     tables.append((
         "Table S1",
         "Table_S1_Datasets_and_References.xlsx",
-        "Table S1. Genome assemblies, SHA256 verification receipts, and centromere reference annotations across human, Arabidopsis, rice, tetraploid wheat, and soybean.",
+        "Supplementary Table S1. Genome assemblies, SHA256 verification receipts, and centromere reference annotations across human, Arabidopsis, rice, tetraploid wheat, and soybean.",
         "Coordinates are zero-based half-open in the respective FASTA records.",
         [
             ("Part A. Expanded pangenome assembly SHA256 verification receipts (Arabidopsis, Rice T2T, and Soybean)", exp_rc),
@@ -123,7 +123,47 @@ def build_all_tables() -> list[tuple[str, str, str, str, list[tuple[str | None, 
         ],
     ))
 
-    # Table S2: Uncropped whole-chromosome 6-tool benchmark
+    # Table S2: Cross-species composition & channel validation (cited in Result 1 with Supplementary Fig. S1)
+    cs = pd.read_csv(CENTATOM_ROOT / "examples/cross_species_synthesis/cross_species_summary.tsv", sep="\t")
+    cv = pd.read_csv(CENTATOM_ROOT / "examples/cross_species_synthesis/channel_validation.tsv", sep="\t")
+    cv5 = cv[cv["version"] == "0.5.0"]
+    tables.append((
+        "Table S2",
+        "Table_S2_CrossSpecies_Composition_and_Gradients.xlsx",
+        "Supplementary Table S2. Cross-species centromere repeat composition, template divergence gradients, and independent repeat-family channel validation.",
+        "Channel validation compares unsupervised SAT and REP assignments against curated reference repeat intervals.",
+        [
+            ("Part A. Cohort-level centromere architecture and center-edge dJC contrast", cs),
+            ("Part B. Independent homology and GFF overlap validation", cv5),
+        ],
+    ))
+
+    # Table S3: Localization ablation (173 panel) & 42 uncropped chromosomes (cited in Result 1 with Fig. S2 and Result 2 with Fig. S4)
+    bs = pd.read_csv(CENTATOM_ROOT / "benchmarks/localization_benchmark/benchmark_summary.tsv", sep="\t")
+    bs_all = bs[bs["chrom"] == "ALL"][[
+        "dataset", "method", "n_centromeres", "n_called", "AUROC", "AUPRC",
+        "FPR_at_90_TPR", "Point_Biserial_r", "Spearman_rho", "IoU",
+        "Rel_Boundary_Error_pct", "Frac_le_5pct", "Frac_le_10pct", "Peak_in_Truth_rate", "Runtime_sec",
+    ]]
+    wc42 = pd.read_csv(CENTATOM_ROOT / "benchmarks/whole_chrom_benchmark/whole_chromosome_per_sequence.tsv", sep="\t")
+    wc42_cols = [
+        "species", "sample", "chrom", "split", "length_bp", "truth_start0", "truth_end0",
+        "coarse_locator", "selected_mode", "refined_start0", "refined_end0",
+        "stage1_peak_in_truth", "candidate_contains_truth", "peak_in_truth",
+        "final_iou", "relative_boundary_error_pct", "runtime_sec",
+    ]
+    tables.append((
+        "Table S3",
+        "Table_S3_Localization_Ablation_173_and_42Panel.xlsx",
+        "Supplementary Table S3. CentAtom localization component ablation across 173 centromeres and uncropped whole-chromosome evaluation across 42 chromosomes.",
+        "Wheat calibration (n = 24) fixed parameters prior to frozen evaluation on held-out wheat (n = 144) and Arabidopsis Col-CEN (n = 5).",
+        [
+            ("Part A. 173-sequence localization ablation summary (CentAtom versions and single-signal baselines)", bs_all),
+            ("Part B. 42 complete uncropped chromosome localization metrics", wc42[wc42_cols]),
+        ],
+    ))
+
+    # Table S4: Uncropped whole-chromosome 6-tool benchmark (cited in Result 2 with Fig. 2)
     wc_peer = pd.read_csv(CENTATOM_ROOT / "benchmarks/peer_benchmark/whole_chrom_peer_per_sequence.tsv", sep="\t")
     wc_peer_cols = [
         "Tool", "Species", "Sequence_ID", "Input_Context", "Sequence_bp", "Truth",
@@ -146,18 +186,18 @@ def build_all_tables() -> list[tuple[str, str, str, str, list[tuple[str | None, 
         "Threads_Configured", "Tool_Version", "Timeout_sec", "Host",
     ]
     tables.append((
-        "Table S2",
-        "Table_S2_Uncropped_WholeChrom_Peer_Benchmark.xlsx",
-        "Table S2. Uncropped full-length chromosome six-tool head-to-head benchmark (32.5-803.5 Mb, single-worker protocol).",
+        "Table S4",
+        "Table_S4_Uncropped_WholeChrom_Peer_Benchmark.xlsx",
+        "Supplementary Table S4. Uncropped full-length chromosome six-tool head-to-head benchmark (32.5–803.5 Mb, single-worker protocol).",
         "Single-worker measurements pinned to dedicated physical cores with a 43,200 s (12 h) wall-time cap and uncapped memory.",
         [
             ("Part A. Uncropped full-chromosome accuracy across five species (36 reference rows)", wc_peer[wc_peer_cols]),
-            ("Part B. Paired cropped (+/-5 Mb) versus full-length chromosome comparisons (12 rows)", wc_paired[wc_paired_cols]),
+            ("Part B. Paired cropped (±5 Mb) versus full-length chromosome comparisons (12 rows)", wc_paired[wc_paired_cols]),
             ("Part C. Complete 30-run controlled single-worker runtime and Peak RSS ledger", wc_timing[wc_timing_cols]),
         ],
     ))
 
-    # Table S3: Shared 27-sequence peer panel + 30/30 controlled timing
+    # Table S5: Shared 27-sequence peer panel + controlled & multi-worker timing (cited in Result 2 with Supplementary Fig. S3)
     ps27 = pd.read_csv(CENTATOM_ROOT / "benchmarks/peer_benchmark/peer_benchmark_per_sequence.tsv", sep="\t")
     ps27_cols = [
         "Tool", "Species", "Sequence_ID", "Sample", "Chromosome", "Sequence_bp",
@@ -177,55 +217,17 @@ def build_all_tables() -> list[tuple[str, str, str, str, list[tuple[str | None, 
         "Wall_Time_sec", "CPU_User_Sys_sec", "Peak_RSS_MB", "Sec_per_100Mb",
         "Threads_Configured", "Tool_Version", "Timeout_sec",
     ]
+    mw_rt = pd.read_csv(CENTATOM_ROOT / "benchmarks/peer_benchmark/peer_benchmark_runtimes.tsv", sep="\t")
     tables.append((
-        "Table S3",
-        "Table_S3_Shared27_Peer_Panel_and_Provenance.xlsx",
-        "Table S3. Shared 27-sequence multi-species peer predictor benchmark and controlled single-worker timing.",
+        "Table S5",
+        "Table_S5_Shared27_Peer_Panel_and_Provenance.xlsx",
+        "Supplementary Table S5. Shared 27-sequence multi-species peer predictor benchmark, controlled single-worker timing, and default multi-worker throughput.",
         "All peer tools were executed strictly in FASTA-only mode without external repeat libraries or gene annotations.",
         [
             ("Part A. Group-level summary across six reference groups", ps27_sum[ps27_sum_cols]),
             ("Part B. Per-sequence predictions across all 27 shared inputs", ps27[ps27_cols]),
             ("Part C. Controlled single-worker timing ledger on five species representatives (30/30)", ct[ct_cols]),
-        ],
-    ))
-
-    # Table S4: Localization ablation (173 panel) & 42 uncropped chromosomes
-    bs = pd.read_csv(CENTATOM_ROOT / "benchmarks/localization_benchmark/benchmark_summary.tsv", sep="\t")
-    bs_all = bs[bs["chrom"] == "ALL"][[
-        "dataset", "method", "n_centromeres", "n_called", "AUROC", "AUPRC",
-        "FPR_at_90_TPR", "Point_Biserial_r", "Spearman_rho", "IoU",
-        "Rel_Boundary_Error_pct", "Frac_le_5pct", "Frac_le_10pct", "Peak_in_Truth_rate", "Runtime_sec",
-    ]]
-    wc42 = pd.read_csv(CENTATOM_ROOT / "benchmarks/whole_chrom_benchmark/whole_chromosome_per_sequence.tsv", sep="\t")
-    wc42_cols = [
-        "species", "sample", "chrom", "split", "length_bp", "truth_start0", "truth_end0",
-        "coarse_locator", "selected_mode", "refined_start0", "refined_end0",
-        "stage1_peak_in_truth", "candidate_contains_truth", "peak_in_truth",
-        "final_iou", "relative_boundary_error_pct", "runtime_sec",
-    ]
-    tables.append((
-        "Table S4",
-        "Table_S4_Localization_Ablation_173_and_42Panel.xlsx",
-        "Table S4. CentAtom localization ablation across 173 sequences and uncropped whole-chromosome evaluation across 42 chromosomes.",
-        "Wheat DEV (n=24) fixed parameters prior to frozen evaluation on held-out wheat (n=144) and Col-CEN (n=5).",
-        [
-            ("Part A. 173-sequence localization benchmark summary (CentAtom versions and baselines)", bs_all),
-            ("Part B. 42 complete uncropped chromosome localization metrics", wc42[wc42_cols]),
-        ],
-    ))
-
-    # Table S5: Cross-species composition & channel validation
-    cs = pd.read_csv(CENTATOM_ROOT / "examples/cross_species_synthesis/cross_species_summary.tsv", sep="\t")
-    cv = pd.read_csv(CENTATOM_ROOT / "examples/cross_species_synthesis/channel_validation.tsv", sep="\t")
-    cv5 = cv[cv["version"] == "0.5.0"]
-    tables.append((
-        "Table S5",
-        "Table_S5_CrossSpecies_Composition_and_Gradients.xlsx",
-        "Table S5. Cross-species centromere repeat composition, template divergence gradients, and independent repeat-family channel validation.",
-        "Channel validation compares unsupervised SAT and REP assignments against curated reference repeat intervals.",
-        [
-            ("Part A. Cohort-level centromere architecture and center-edge dJC contrast", cs),
-            ("Part B. Independent homology and GFF overlap validation", cv5),
+            ("Part D. Default multi-worker accuracy-run throughput across the 27-sequence panel", mw_rt),
         ],
     ))
 
@@ -236,12 +238,12 @@ def build_all_tables() -> list[tuple[str, str, str, str, list[tuple[str | None, 
     tables.append((
         "Table S6",
         "Table_S6_Arabidopsis_40Chr_Pangenome.xlsx",
-        "Table S6. Expanded Arabidopsis pan-centromere metrics across eight diverse accessions and all five chromosomes (40 centromeres).",
-        "Accessions: Col-0, Ler-0, BARA-C-5, IP-Cat-0, Cvi-0, Tanz-1, Rabacal-1, and BANI-C-12 across Chr1-Chr5.",
+        "Supplementary Table S6. Expanded Arabidopsis pan-centromere metrics across eight diverse accessions and all five chromosomes (40 centromeres).",
+        "Accessions: Col-0, Ler-0, BARA-C-5, IP-Cat-0, Cvi-0, Tanz-1, Rabacal-1, and BANI-C-12 across Chr1–Chr5.",
         [
             ("Part A. 40-chromosome localization, CEN178 recall, 5S rDNA shoulder, and ATHILA base-pair capture", ara40),
             ("Part B. CEN4 left-versus-right CEN178 subfamily bipartition and 5S rDNA mass across eight accessions", ara_bip),
-            ("Part C. Channel-resolved center minus edge divergence (dJC) across Chr1-Chr5", ara_sp),
+            ("Part C. Channel-resolved center minus edge divergence (dJC) across Chr1–Chr5", ara_sp),
         ],
     ))
 
@@ -252,7 +254,7 @@ def build_all_tables() -> list[tuple[str, str, str, str, list[tuple[str | None, 
     tables.append((
         "Table S7",
         "Table_S7_Rice_72Chr_T2T_Pangenome.xlsx",
-        "Table S7. Gapless rice T2T pan-centromere metrics across six japonica and indica assemblies and all 12 chromosomes (72 centromeres).",
+        "Supplementary Table S7. Gapless rice T2T pan-centromere metrics across six japonica and indica assemblies and all 12 chromosomes (72 centromeres).",
         "Accessions: Nipponbare and T197 (japonica); ZS97, MH63, ZH8015, and 93-11 (indica).",
         [
             ("Part A. All 12 Nipponbare chromosomes evaluated against published CentO arrays and CENH3 ChIP-seq domains", rice_dt),
@@ -269,12 +271,12 @@ def build_all_tables() -> list[tuple[str, str, str, str, list[tuple[str | None, 
     tables.append((
         "Table S8",
         "Table_S8_Wheat_168_Pangenome_Centromeres.xlsx",
-        "Table S8. Tetraploid wheat pan-centromere metrics across 12 accessions (including wild emmer Zavitan) and all 14 chromosomes (168 centromeres).",
+        "Supplementary Table S8. Tetraploid wheat pan-centromere metrics across 12 accessions (including wild emmer Zavitan) and all 14 chromosomes (168 centromeres).",
         "Mantel tests compare centromere divergence matrices against nuclear gene distances across 66 accession pairs (9,999 permutations).",
         [
             ("Part A. Whole-pangenome equal-weight Mantel correlation against nuclear gene genealogy", w_mantel),
             ("Part B. Domestication group repeat turnover relative to wild emmer reference panel", w_grp),
-            ("Part C. Per-chromosome localization, repeat composition, and Mantel coupling (n=12 per chromosome)", w_chr),
+            ("Part C. Per-chromosome localization, repeat composition, and Mantel coupling (n = 12 per chromosome)", w_chr),
             ("Part D. Complete 168-core physical localization and turnover catalog", w_core),
         ],
     ))
@@ -285,8 +287,8 @@ def build_all_tables() -> list[tuple[str, str, str, str, list[tuple[str | None, 
     tables.append((
         "Table S9",
         "Table_S9_Soybean_80Chr_and_Repositioned_ENCs.xlsx",
-        "Table S9. Soybean pan-centromere repeat architecture across four 20-chromosome assemblies (80 centromeres) and evolutionary centromere repositioning loci.",
-        "Assemblies: ZH13, Wm82, SoyC01, and Jack across Chr01-Chr20, plus 13 native, repositioned ENC, and retained paleocentromere intervals.",
+        "Supplementary Table S9. Soybean pan-centromere repeat architecture across four 20-chromosome assemblies (80 centromeres) and evolutionary centromere repositioning loci.",
+        "Assemblies: ZH13, Wm82, SoyC01, and Jack across Chr01–Chr20, plus 13 native, repositioned ENC, and retained paleocentromere intervals.",
         [
             ("Part A. Sequence composition, divergence, and CentGm FISH probe occurrences across native centromeres, retained paleocentromeres, and repositioned ENCs", soy_enc),
             ("Part B. Complete 80-chromosome pan-soybean physical centromere repeat catalog", soy80),

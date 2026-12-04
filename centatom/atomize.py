@@ -179,7 +179,7 @@ def _map_core(executable, options, library, library_lengths, sequence, scratch, 
 
 def atomize_sources(sources, library, library_meta, outdir, *, sensitivity="standard",
                     min_atom_bp=150, threads=1, minimap2=None):
-    if sensitivity not in {"standard", "sensitive"} or min_atom_bp < 1 or not 1 <= threads <= 8:
+    if sensitivity not in {"standard", "sensitive"} or min_atom_bp < 1 or threads < 1:
         raise ValueError("Invalid atomization sensitivity, minimum atom length or thread count")
     executable = resolve_minimap2(minimap2)
     library = Path(library).resolve()

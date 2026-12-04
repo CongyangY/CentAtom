@@ -111,6 +111,11 @@ def _parser():
     run.add_argument("--plot-chromosomes", help="comma-separated chromosomes to display")
     for command in (refine, build, atom, compare, plot, run):
         command.add_argument("--outdir", type=Path, required=True)
+    gui = sub.add_parser("gui", help="launch the interactive CentAtom Desktop visual studio")
+    gui.add_argument("--host", default="127.0.0.1", help="local bind address (default: 127.0.0.1)")
+    gui.add_argument("--port", type=int, default=0, help="local port (0 picks a free port automatically)")
+    gui.add_argument("--no-browser", action="store_true", help="start local server without opening a window")
+    gui.add_argument("--workdir", type=Path, help="default workspace folder for GUI outputs")
     return parser
 
 
@@ -220,7 +225,14 @@ def _run_pipeline(args):
 
 
 def main(argv=None):
-    args = _parser().parse_args(argv)
+    effective_argv = sys.argv[1:] if argv is None else list(argv)
+    if not effective_argv and getattr(sys, "frozen", False):
+        effective_argv = ["gui"]
+    args = _parser().parse_args(effective_argv)
+    if args.command == "gui":
+        from .gui.server import launch_gui
+
+        return launch_gui(host=args.host, port=args.port, open_browser=not args.no_browser, workdir=args.workdir)
     for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
                 "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         os.environ[key] = "1"

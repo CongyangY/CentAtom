@@ -20,7 +20,8 @@ from .io_utils import read_tsv, write_tsv
 
 
 _STYLE = {
-    "font.family": "DejaVu Sans",
+    "font.family": "sans-serif",
+    "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
     "font.size": 9,
     "axes.labelcolor": "#273443",
     "axes.edgecolor": "#ABB6C0",
@@ -35,6 +36,7 @@ _STYLE = {
     "text.color": "#273443",
     "legend.frameon": False,
     "pdf.fonttype": 42,
+    "svg.fonttype": "none",
     "savefig.facecolor": "white",
 }
 _MAIN_COLORS = ("#17698D", "#CF801D", "#73619D", "#398E76")

@@ -1,0 +1,50 @@
+name: Build Windows Portable Bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional release tag (e.g. v1.0.0) to attach the built Portable ZIP to"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-portable:
+    name: Windows x64 Zero-Install Bundle (with minimap2.exe)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+
+      - name: Build & smoke-test Windows portable ZIP
+        shell: pwsh
+        run: ./packaging/windows/build_windows_portable.ps1
+
+      - name: Upload Windows Portable ZIP Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CentAtom-Windows-x64-Portable
+          path: dist/CentAtom-*-Windows-x64-Portable.zip
+          if-no-files-found: error
+
+      - name: Attach Portable ZIP to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          name: "CentAtom ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}"
+          files: dist/CentAtom-*-Windows-x64-Portable.zip
+          generate_release_notes: true

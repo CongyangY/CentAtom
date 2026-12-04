@@ -4,6 +4,8 @@ import csv
 import gzip
 import os
 import shutil
+import subprocess
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -208,14 +210,76 @@ def load_sequences(sources):
             yield real_source, sequence[source.start0:end]
 
 
+def _bundled_minimap2_candidates():
+    names = ("minimap2.exe", "minimap2") if os.name == "nt" else ("minimap2", "minimap2.exe")
+    roots = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.extend([Path(meipass) / "bin", Path(meipass)])
+    if getattr(sys, "executable", None):
+        exe_dir = Path(sys.executable).resolve().parent
+        roots.extend([exe_dir / "bin", exe_dir])
+    pkg_dir = Path(__file__).resolve().parent
+    roots.extend([pkg_dir / "bin", pkg_dir.parent / "bin"])
+    seen = set()
+    for root in roots:
+        for name in names:
+            candidate = root / name
+            if candidate not in seen:
+                seen.add(candidate)
+                yield candidate
+
+
+def _is_executable_file(path):
+    path = Path(path)
+    if not path.is_file():
+        return False
+    return True if os.name == "nt" else os.access(path, os.X_OK)
+
+
 def resolve_minimap2(executable=None):
-    target = executable if executable is not None else (os.environ.get("MINIMAP2") or "minimap2")
-    found = shutil.which(str(target))
-    if found is None and Path(str(target)).is_file() and os.access(str(target), os.X_OK):
-        found = str(Path(str(target)).resolve())
+    if executable is not None:
+        target = str(executable)
+        found = shutil.which(target)
+        if found is None and _is_executable_file(target):
+            found = str(Path(target).resolve())
+    elif os.environ.get("MINIMAP2"):
+        env_target = os.environ["MINIMAP2"]
+        found = shutil.which(env_target)
+        if found is None and _is_executable_file(env_target):
+            found = str(Path(env_target).resolve())
+    else:
+        found = None
+        for candidate in _bundled_minimap2_candidates():
+            if _is_executable_file(candidate):
+                found = str(candidate.resolve())
+                break
+        if found is None:
+            found = shutil.which("minimap2") or (shutil.which("minimap2.exe") if os.name == "nt" else None)
     if not found:
         raise FileNotFoundError(
-            f"minimap2 executable not found ({executable or 'PATH'}). "
-            "Install minimap2 (e.g. 'conda install -c bioconda minimap2') or pass '--minimap2 /path/to/minimap2'."
+            f"minimap2 executable not found ({executable or 'bundled bin/ or PATH'}). "
+            "Install minimap2 (e.g. 'conda install -c bioconda minimap2'), place minimap2(.exe) in 'bin/', "
+            "or pass '--minimap2 /path/to/minimap2'."
         )
     return found
+
+
+def check_minimap2_status(executable=None):
+    """Return (resolved_path_or_None, version_string) without raising."""
+    try:
+        resolved = resolve_minimap2(executable)
+    except FileNotFoundError:
+        return None, ""
+    try:
+        proc = subprocess.run(
+            [resolved, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        version = (proc.stdout or proc.stderr or "").strip().splitlines()[0] if (proc.stdout or proc.stderr) else ""
+    except OSError:
+        version = ""
+    return resolved, version

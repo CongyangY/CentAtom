@@ -1,0 +1,231 @@
+# CentAtom
+
+<p align="left">
+  <a href="README.md"><img src="https://img.shields.io/badge/🌐_Language-Switch_to_English-64748b?style=for-the-badge" alt="Switch to English" /></a>
+  <a href="README_zh.md"><img src="https://img.shields.io/badge/🌐_当前语言-简体中文文档_(Current)-1d4ed8?style=for-the-badge" alt="简体中文文档" /></a>
+  <a href="https://github.com/CongyangY/CentAtom/releases/latest"><img src="https://img.shields.io/badge/⬇️_Windows_免安装桌面版-下载_Portable_.ZIP-16a34a?style=for-the-badge&logo=windows" alt="下载 Windows 免安装 ZIP" /></a>
+</p>
+
+**🌐 文档语言 / Language: [👉 Switch to English Documentation (README.md)](README.md) | 简体中文（当前）**
+
+[![CI](https://github.com/CongyangY/CentAtom/actions/workflows/ci.yml/badge.svg)](https://github.com/CongyangY/CentAtom/actions/workflows/ci.yml)
+[![Windows Portable Build](https://github.com/CongyangY/CentAtom/actions/workflows/build_windows_portable.yml/badge.svg)](https://github.com/CongyangY/CentAtom/actions/workflows/build_windows_portable.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![DOI](https://img.shields.io/badge/DOI-10.6084%2Fm9.figshare.35187055-blue)](https://doi.org/10.6084/m9.figshare.35187055)
+
+**CentAtom** 是一个**免注释（annotation-free）**的全染色体着丝粒计算解析框架，可直接从组装好的基因组 FASTA 序列出发，完成完整染色体着丝粒边界精确定位、串联卫星单体（`SAT`）与逆转座子（`REP`）重复序列从头建库、嵌套重复序列的碱基级零重叠拆解，以及跨物种/泛着丝粒序列周转定量比较与交互式出版级可视化。
+
+全流程仅依赖 `minimap2` 作为唯一外部比对器——**无需基因注释模型、无需预先运行 RepeatMasker、无需人工整理的已知重复序列库**——可无缝扩展应用于紧凑的卫星主导型染色体（如拟南芥、水稻、大豆、人类）乃至千兆碱基（Gb）级的逆转座子主导型禾本科大型染色体（如小麦）。
+
+> [!TIP]
+> ### 📦 免配置 ZIP 软件包直接下载（无需安装 `git` 或配置环境！）
+> * **🪟 Windows 10/11 免安装双击桌面版 & CMD 命令行一体包 (`CentAtom-v1.0.0-Windows-x64-Portable.zip`)**：[**👉 前往 GitHub Releases 直接下载最新 Windows 免安装 `.ZIP` 包**](https://github.com/CongyangY/CentAtom/releases/latest)
+>   * **图形界面点选即用**：下载解压后直接双击 **`CentAtom.exe`**（或 `Start_CentAtom_GUI.bat`）即可打开可视化界面。包内已预置官方 `minimap2.exe` 与 C 语言 k-mer 加速扩展，**无需安装 Python、Conda、WSL，也无需配置任何环境变量**。
+>   * **Windows `CMD` / PowerShell 命令行支持**：同一个 `CentAtom.exe` 也完全兼容命令行模式，可在 `CMD` 中直接执行 `CentAtom.exe run --fasta ...` 等全部子命令。
+> * **📁 源码 `.ZIP` 压缩包下载（适合未安装 `git` 的 Linux / macOS / Python 用户）**：[**👉 直接下载源码 `.ZIP` 压缩包**](https://github.com/CongyangY/CentAtom/archive/refs/heads/main.zip) *（或使用下方的 `git clone`、`conda`、`pip` 方式安装）。*
+
+---
+
+## 核心功能
+
+1. **双分支全染色体免注释着丝粒定位 (`centatom refine`)**
+   - **单体门控卫星分支（Satellite branch）**：联合高 15-mer 冗余度与 80–2,000 bp 范围内的规范 12-mer 自间距周期支持度，精准识别真正的着丝粒串联卫星单体（如 *CEN178*、人类 $\alpha$-卫星高阶重复 HOR、*CentO*、*CentGm*），彻底滤除染色体臂上的 `(GAA)n` 等微卫星尖峰干扰。
+   - **邻域对比逆转座子分支（Retrotransposon branch）**：计算局部（< 5 Mb）相对远端臂部（> 30 Mb）的亚线性 15-mer TF-IDF 余弦相似性净增益，并通过三段式变点模型（changepoint model）与 5–10 kb 边缘精修精确锁定富含逆转座子的着丝粒核心区（如小麦 *Cereba*、*Quinta*、*CRM*）。
+2. **无监督双通道从头重复序列建库 (`centatom build-lib`)**
+   - 从头重构去相位冗余的多拷贝串联卫星一致性模板（`SAT`）与层次聚类的散在逆转座子代表模板（`REP`），采用确定性输入顺序无关（input-order-invariant）聚类，并支持可选的事后已知家族命名映射（`--annotate-lib`）。
+3. **碱基级零重叠嵌套重复拆解 (`centatom atomize`)**
+   - 将每条着丝粒严格划分为互不重叠（0-bp overlap）的物理片段；自动切分串联卫星比对内部 ≥ 500 bp 的长片段插入，使嵌套在卫星阵列内部的亲着丝粒逆转座子（如 *ATHILA*、*CRR*）被准确归属到各自的 `REP` 家族，而非被两侧卫星序列吞没掩盖。
+4. **家族约束部分流周转定量与出版级图谱 (`centatom compare` & `centatom plot`)**
+   - 计算簇 × 分化度（`div_jc`）未归一化物理质量谱、L1 距离矩阵、UPGMA/NJ 进化树、相对宿主核基因树的双侧 Mantel 置换检验、家族内精确最小费用部分流周转（原对偶间隙 < `1e-9`），并自动输出 5 套 300-DPI PNG + 矢量 PDF 诊断图谱及中英双语导读文档 `FIGURE_GUIDE.md`。
+5. **交互式桌面可视化工作台 (`centatom gui` / `CentAtom.exe`)**
+   - 内置中英双语（**English | 中文**）一键切换的图形化工作台：支持单物种与跨物种多文件框选 / 整文件夹一键批量导入、自动锁定本机硬件上限的 CPU 核数滑块、运行时实时进度/耗时/CPU 占用率/内存与四步状态监控、8 套顶刊配色方案、每张图右上角 **`?` 读图指南**、全画布自由拖拽移动与双击原地改字的 **100% Arial 真矢量画布**，以及 **`SVG` / `Type-42 PDF` / `300-DPI PNG` / `300-DPI TIFF` / `Excel (.xlsx)`** 一键导出。
+
+---
+
+## 安装指南
+
+### 方式一：Windows 免安装便携 `.ZIP` 包（双击图形界面 + `CMD` 命令行双用）
+
+1. 从 [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest) 下载 **`CentAtom-v1.0.0-Windows-x64-Portable.zip`**。
+2. 将压缩包完整解压至任意本地目录（例如 `D:\CentAtom`，请勿在压缩软件内未解压直接双击）。
+3. **图形界面点选运行**：直接双击 **`CentAtom.exe`**（或 `Start_CentAtom_GUI.bat`）即可启动可视化工作台。
+4. **Windows `CMD` 或 PowerShell 命令行运行**：在该文件夹打开 `cmd.exe`，直接运行 `CentAtom.exe --help` 即可调用全部命令行功能（内置 `bin\minimap2.exe` 会被自动识别）。
+
+### 方式二：`git clone` + Conda / Mamba 安装（推荐用于 Linux / macOS / 超算集群）
+
+一键创建包含 Python、科学计算依赖库、`minimap2` 与 `centatom` 的独立环境：
+
+```bash
+git clone https://github.com/CongyangY/CentAtom.git
+cd CentAtom
+conda env create -f environment.yml
+conda activate centatom
+```
+
+*（如果机器未安装 `git`，可直接点击下载 [**源码 `.ZIP` 压缩包**](https://github.com/CongyangY/CentAtom/archive/refs/heads/main.zip)，解压后进入目录执行相同的 `conda env create -f environment.yml` 即可。）*
+
+### 方式三：`git clone`（或源码 `.ZIP`）+ `pip` 安装（系统已有 `minimap2`）
+
+需要 **Python ≥ 3.10** 且系统 `PATH` 中已安装 **`minimap2`**（或通过 `--minimap2 /path/to/minimap2` 参数 / `MINIMAP2` 环境变量指定路径）。若系统中存在 C 编译器，安装时会自动编译高速 C 语言 k-mer 编码扩展（`centatom._fast_kmer`）；若无编译器则无缝自动回退至完全等价的 NumPy 实现。
+
+```bash
+git clone https://github.com/CongyangY/CentAtom.git
+cd CentAtom
+python -m pip install -e ".[test]"
+```
+
+验证安装并运行单元测试套件：
+
+```bash
+centatom --version
+centatom --help
+python -m pytest -q
+```
+
+---
+
+## 10 秒快速上手示例（Quickstart）
+
+仓库在 [`examples/quickstart/`](examples/quickstart/) 目录下内置了一套自包含的 3 品种测试染色体面板（总计仅 520 KB，包含短臂 `(GAA)n` 微卫星干扰峰以及被 5 kb 嵌套逆转座子入侵的 178 bp 串联卫星着丝粒）：
+
+- **Linux / macOS 终端运行**：
+  ```bash
+  bash examples/quickstart/run_quickstart.sh
+  ```
+- **Windows `CMD` 命令行运行（使用免安装包 `CentAtom.exe` 或 `centatom` 命令）**：
+  ```cmd
+  CentAtom.exe run --manifest examples\quickstart\panel.tsv --outdir examples\quickstart\output --window-bp 20000 --refine-mode auto --annotate-lib examples\quickstart\known_repeats.fa --reference-samples accA --truth-bed examples\quickstart\truth_centromeres.bed --threads 2
+  ```
+- **可视化桌面工作台运行（Windows / macOS / Linux）**：
+  ```bash
+  centatom gui
+  ```
+  *（Windows 免安装包用户直接双击 `CentAtom.exe` 即可，界面会自动预填内置示例数据路径，点击 **Run** 即可体验完整动态运行与连续出图。）*
+
+上述流程会依次跑完 `refine` → `build-lib` → `atomize` → `compare` → `plot` 全部阶段，并将着丝粒 BED 坐标、从头重复库、碱基级拆解片段、周转统计表及 PNG/PDF 图谱输出至 `examples/quickstart/output/`。
+
+---
+
+## 详细使用指南
+
+### A. 图形化桌面工作台 (`centatom gui` / `CentAtom.exe`)
+
+双击 `CentAtom.exe` 或在终端/CMD 执行 `centatom gui` 启动界面：
+- **显眼中英文切换**：默认英文界面，点击右上角醒目的 **`English | 中文`** 开关即可实时切换全界面文字、参数下方小字注释与图表解读说明。
+- **单物种 / 跨物种极简输入**：支持一键弹出系统原生文件夹选择单个基因组 FASTA，或在跨物种/泛基因组模式下**按住 `Ctrl/Shift` 一次多选导入几十个 FASTA 文件**，也可**一键导入整个数据文件夹**。
+- **硬件上限 CPU 滑块与四维监控**：自动识别本机最高逻辑核心数封顶滑块；运行期间实时展示**总体进度条、消耗时间、CPU 占用率、内存占用以及 4 个步骤的完成状态**。
+- **连续流式出图与交互式编辑导出**：生成的全部配图按序连续平铺展示（支持单列大图 / 双列并排切换），支持 **8 套学术期刊配色**、全画布鼠标自由拖拽标题/图例/标注框、双击文字原地悬浮修改（外框自动适配字宽零重叠）、右上角 **`?` 读图说明**，以及一键导出文字与图形均可独立编辑的 **`SVG`、`PDF`（Type-42 字体）、`300-DPI PNG`、`300-DPI TIFF` 与 `Excel (.xlsx)`**。
+
+### B. 命令行运行方式（Linux/macOS 终端 & Windows `CMD`）
+
+#### 1. 完整染色体着丝粒定位与边界精修 (`refine`)
+
+- **Linux / macOS 终端 (`bash` / `zsh`)**：
+  ```bash
+  # 对完整未裁剪染色体 FASTA 执行自动由粗到精定位
+  centatom refine \
+    --fasta assembly.fa.gz \
+    --coarse-locator native \
+    --top-candidates 3 \
+    --threads 4 \
+    --outdir results_refine
+
+  # 基于外部候选区间或共线性先验区间 (0-based 半开区间 BED) 精修边界
+  centatom refine \
+    --fasta assembly.fa.gz \
+    --coarse-bed candidate_regions.bed \
+    --outdir results_hybrid
+  ```
+- **Windows `CMD` 命令行 (`cmd.exe`)**：
+  ```cmd
+  CentAtom.exe refine --fasta D:\Genomes\assembly.fa.gz --coarse-locator native --top-candidates 3 --threads 4 --outdir D:\Results\results_refine
+  ```
+
+- `--coarse-locator auto`（默认）在序列长度 > 70 Mb 时自动启用两阶段全染色体扫描；`--coarse-locator native` 在任意序列长度下强制启用全染色体定位；`--coarse-locator none` 直接对预裁剪窗口做精修。
+- `--outdir` 主要输出文件：
+  - `refined_centromeres.bed`：最终精修后的着丝粒核心物理坐标（`0`-based 半开区间）。
+  - `coarse_candidates.bed`：全染色体排名前 `--top-candidates` 的非重叠候选峰（排名第 1 的主峰自动进入精修，次级峰保留备查）。
+  - `refine_summary.tsv`：自动判定的架构分支（`satellite` 或 `te`）、信噪比、候选窗口与最终边界坐标汇总。
+  - `coarse_window_profiles.tsv.gz` 与 `window_profiles.tsv.gz`：全染色体及精细窗口分辨率下的 k-mer 冗余度与相似性对比度轨迹。
+
+#### 2. 多品种泛着丝粒端到端比较分析 (`run`)
+
+创建以制表符（Tab）分隔的样本清单 `panel.tsv`（其中 `fasta_path` 支持相对 `panel.tsv` 所在目录的相对路径或绝对路径；输入完整染色体时将可选的 `start0` 和 `end0` 留空即可）：
+
+```tsv
+sample	chrom	fasta_path	record	start0	end0
+accA	Chr1	genomes/accA.fa.gz	Chr1		
+accB	Chr1	genomes/accB.fa.gz	Chr1		
+accC	Chr1	genomes/accC.fa.gz	Chr1		
+```
+
+运行完整比较流水线：
+
+- **Linux / macOS 终端 (`bash` / `zsh`)**：
+  ```bash
+  centatom run \
+    --manifest panel.tsv \
+    --outdir pangenome_out \
+    --threads 8 \
+    --library-records accA/Chr1,accB/Chr1 \
+    --sensitivity sensitive \
+    --reference-samples accA \
+    --annotate-lib optional_known_repeats.fa \
+    --truth-bed optional_cenh3_or_reference.bed
+  ```
+- **Windows `CMD` 命令行 (`cmd.exe`)**：
+  ```cmd
+  CentAtom.exe run --manifest panel.tsv --outdir pangenome_out --threads 8 --library-records accA/Chr1,accB/Chr1 --sensitivity sensitive --reference-samples accA
+  ```
+
+#### 3. 独立模块化子命令一览
+
+`centatom` 的每一个分析模块也均可独立按需调用：
+
+| 子命令 | 功能说明 | 核心输出文件 |
+| :--- | :--- | :--- |
+| `centatom gui` | 启动本地交互式可视化桌面工作台（双击 `CentAtom.exe` 默认进入） | 可编辑 Arial `.svg`/`.pdf`、300-DPI `.png`/`.tiff`、`CentAtom_Summary.xlsx` |
+| `centatom refine` | 双分支全染色体着丝粒定位与三段变点边界精修 | `refined_centromeres.bed`、`refine_summary.tsv`、`coarse_candidates.bed` |
+| `centatom build-lib` | 无监督 `SAT` 串联单体 + `REP` 逆转座子双通道建库 | `centatom_lib.fa`、`centatom_lib_meta.tsv` |
+| `centatom atomize` | 调用 `minimap2` 比对、嵌套转座切分与零碱基重叠分配 | `atoms/*.atoms.tsv.gz`、`atomize_summary.tsv` |
+| `centatom compare` | 物理分化度谱、L1 距离、UPGMA/NJ 树、Mantel 检验与最小费用部分流 | `pairwise_distances.tsv`、`turnover_by_sample.tsv`、`turnover_by_cluster.tsv` |
+| `centatom plot` | 生成 5 套 300-DPI PNG + 矢量 PDF 诊断图谱与双语读图指南 | `fig1`–`fig5` (`*.png`, `*.pdf`)、`FIGURE_GUIDE.md` |
+
+运行 `centatom <子命令> --help`（或 `CentAtom.exe <子命令> --help`）可查看全部详细参数说明。
+
+### 宿主核基因距离矩阵输入 (`--gene-dist`)
+
+若需检验着丝粒重复序列周转与物种核基因系统发育树之间的一致性（双侧 Mantel 随机置换检验），可通过 `--gene-dist matrix.npz` 传入 NumPy 压缩矩阵：
+- 单面板格式：包含字符串数组 `samples` 与对称距离矩阵 `distance`；或
+- 多染色体格式：包含 `samples`、`chromosomes` 以及三维数组 `D_gene_chr`（或 `divergence_chr`，维度为 `染色体 × 样本 × 样本`）。
+
+### 结果解读方法学说明
+
+- **序列分配覆盖度（Reported coverage）**：衡量推断出的着丝粒核心区中能比对分配到从头重复库模板的物理碱基比例。
+- **序列分化度（`div_jc`）**：衡量各片段相对于所属一致性模板的 Jukes–Cantor 序列散度，综合反映插入年代与家族内部序列异质性。
+- **新增与丢失质量（Creation and Destruction）**：定量相对于 `--reference-samples`（未指定时默认采用留一法队列均值）的同家族未匹配物理序列质量（Mb）；若需推断严格的演化扩张或缺失极性，建议结合外群或祖先状态参考系进行极化。
+
+---
+
+## 基准评测与论文复现（Benchmarks & Reproducibility）
+
+- **全染色体与多工具独立评测**：[`benchmarks/`](benchmarks/) 目录提供了 42 条完整未裁剪真核染色体评测集、173 条序列消融实验集以及 6 款主流无监督着丝粒预测工具（CentAtom、EasyCen、CentIER、CentroMiner/quarTeT、CentriVision 与 RepeatOBserver）的预计算结果表、输入序列 SHA256 校验回执与完整方法学报告：
+  - [42 条完整未裁剪染色体评测报告](benchmarks/whole_chrom_benchmark/WHOLE_CHROM_REPORT.md)
+  - [6 款主流着丝粒预测软件对比评测报告](benchmarks/peer_benchmark/PEER_BENCHMARK_REPORT.md)
+  - [173 条序列定位与消融实验报告](benchmarks/localization_benchmark/BENCHMARK_REPORT.md)
+- **泛基因组分析流程与全套论文图表复现**：自动下载公开无间隙（T2T/gapless）泛基因组组装（拟南芥、水稻、大豆）、批量运行 CentAtom 队列并一键重新生成正文图 Fig. 1–6、补充图 Fig. S1–S14 及补充表 Table S1–S9 的完整脚本说明详见 [`workflows/README.md`](workflows/README.md)。
+
+---
+
+## 文献引用（Citation）
+
+如果您在研究中使用了 CentAtom，请引用：
+
+> Yi C, Zhu C, Shen L, Han F, Liu Y. Annotation-free resolution of satellite and retrotransposon centromeres across diverse genomes and plant pangenomes with CentAtom. (2026). 永久归档 DOI: https://doi.org/10.6084/m9.figshare.35187055
+
+---
+
+## 开源许可（License）
+
+本项目基于 [MIT License](LICENSE) 开源发布。基准评测与工作流脚本中所分析的公开基因组组装与实验数据集遵循各原始数据发布方的使用条款。

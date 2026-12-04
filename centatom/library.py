@@ -379,8 +379,8 @@ def build_library(records, outdir, *, chunk_bp=5000, min_period=80, max_period=2
     started = perf_counter()
     if not 80 <= min_period <= max_period <= 2000:
         raise ValueError("SAT periods must satisfy 80 <= min-period <= max-period <= 2000")
-    if chunk_bp < 15 or not 1 <= threads <= 8:
-        raise ValueError("build-lib requires chunk-bp >= 15 and 1 to 8 threads")
+    if chunk_bp < 15 or threads < 1:
+        raise ValueError("build-lib requires chunk-bp >= 15 and threads >= 1")
     if annotation_table is not None and annotate_lib is None:
         raise ValueError("an annotation table requires an annotation FASTA")
     records = [(name, seq.decode("ascii") if isinstance(seq, bytes) else seq) for name, seq in records]

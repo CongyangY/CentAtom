@@ -1,8 +1,8 @@
 # Reproducing Manuscript Analyses, Figures, and Tables
 
-This directory contains the workflow scripts and SHA256 input provenance receipts used to reproduce the multi-species pangenome analyses, Main Figures 1–6, Supplementary Figures S1–S14, and Supplementary Tables S1–S9 reported in:
+This directory contains the workflow scripts and SHA256 input provenance receipts used to reproduce the multi-species pangenome analyses, Graphical Abstract, Main Figures 1–6, Supplementary Figures S1–S14, and Supplementary Tables S1–S9 reported in:
 
-> Yi C, Han F, Liu Y. *Annotation-free resolution of satellite and retrotransposon centromeres across eukaryotic pangenomes with CentAtom*.
+> Yi C, Zhu C, Shen L, Han F, Liu Y. *Annotation-free resolution of satellite and retrotransposon centromeres across diverse genomes and plant pangenomes with CentAtom*.
 
 Pre-computed benchmark evaluation tables and per-sequence accuracy/timing ledgers are archived in [`../benchmarks/`](../benchmarks/).
 

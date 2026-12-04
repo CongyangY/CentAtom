@@ -1,3 +1,6 @@
-include LICENSE README.md CHANGELOG.md CITATION.cff environment.yml
+include LICENSE README.md README_zh.md CHANGELOG.md CITATION.cff environment.yml
 include centatom/_fast_kmer.c
+recursive-include centatom/gui *.html *.css *.js
+recursive-include examples/quickstart *
+recursive-include packaging *
 recursive-include tests *.py
