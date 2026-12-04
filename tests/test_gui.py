@@ -117,9 +117,12 @@ def test_gui_pipeline_runner_and_payload_end_to_end(tmp_path):
 
     payload = final_status["payload"]
     assert payload["n_cores"] == 2
+    assert payload["n_samples"] == 2
     assert len(payload["table_rows"]) == 2
     assert len(payload["barcodes"]) == 2
     assert payload["spacing"]["dom_period"] > 0
+    assert len(payload["spacing"]["lags"]) == 351
+    assert any(r["lost"] > 0 or r["gained"] > 0 for r in payload["turnover"]["rows"])
     assert (run_outdir / "CentAtom_Summary.xlsx").is_file()
     assert (run_outdir / "refine" / "refined_centromeres.bed").is_file()
 
@@ -194,6 +197,14 @@ def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
     assert st2["error"] == ""
     assert st2["overall_pct"] == 100
     # ChrM and ChrC must be excluded, leaving only Chr1 and Chr2!
-    assert st2["payload"]["n_cores"] == 2
-    assert [d["chrom"] for d in st2["payload"]["dual_scan_list"]] == ["Chr1", "Chr2"]
-    assert [d["chrom"] for d in st2["payload"]["locus_portrait_list"]] == ["Chr1", "Chr2"]
+    p2 = st2["payload"]
+    assert p2["n_cores"] == 2
+    assert p2["n_samples"] == 1
+    assert [d["chrom"] for d in p2["dual_scan_list"]] == ["Chr1", "Chr2"]
+    assert [d["chrom"] for d in p2["locus_portrait_list"]] == ["Chr1", "Chr2"]
+    assert len(p2["locus_portrait_list"][0]["selfsim_tri"]) == 28 * 29 // 2
+    assert [d["chrom"] for d in p2["spacing_list"]] == ["ALL", "Chr1", "Chr2"]
+    assert [d["chrom"] for d in p2["barcode_detail_list"]] == ["Chr1", "Chr2"]
+    assert p2["barcode_detail_list"][0]["segments"][-1]["u1"] > 0.90
+    assert [d["chrom"] for d in p2["div_hist_list"]] == ["ALL", "Chr1", "Chr2"]
+    assert [d["chrom"] for d in p2["onion_2d_list"]] == ["ALL", "Chr1", "Chr2"]

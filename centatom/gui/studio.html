@@ -581,6 +581,7 @@
         btnExport: "Export ▾",
         helpTitle: "How to Read This Figure",
         palGlobalOpt: "Global Palette",
+        allChrsOpt: "All Chrs",
         msgExportedFmt: "Exported {fmt} ({file}) — Arial editable text & elements preserved!",
         msgImportedN: "Imported {n} FASTA file(s)",
         msgOutFolderSet: "Output folder set to: {dir}",
@@ -646,6 +647,7 @@
         btnExport: "导出 ▾",
         helpTitle: "如何解读这张图？",
         palGlobalOpt: "跟随全局配色",
+        allChrsOpt: "全部染色体",
         msgExportedFmt: "已导出 {fmt} ({file}) —— Arial 文字与图形元素均可独立编辑！",
         msgImportedN: "已导入 {n} 个 FASTA 序列文件",
         msgOutFolderSet: "输出目录已设为: {dir}",
@@ -657,14 +659,14 @@
     };
 
     const FIGURES = [
-      { id: "dual_scan", stepUnlock: 1, crossOnly: false, title_en: "Figure 1 · Whole-Chromosome Dual-Signal Localization Scan", title_zh: "图 1 · 全染色体双信号着丝粒定位扫描图", guide_en: "Gray spikes show raw 15-mer redundancy across the chromosome (including arm microsatellites). The bold colored curve shows CentAtom's centromere-specific signal, and dashed vertical lines mark the refined centromere boundaries.", guide_zh: "灰色细峰表示整条染色体上的原始 15-mer 冗余度（含臂微卫星干扰）；彩色主曲线展示 CentAtom 的着丝粒特异信号，两侧竖直虚线即为自动精修的着丝粒物理边界。" },
-      { id: "locus_portrait", stepUnlock: 2, crossOnly: false, title_en: "Figure 2 · Single-Locus Self-Similarity Heatmap & Structural Portrait", title_zh: "图 2 · 单位点自相似热图与精细结构画像", guide_en: "Top triangle: k-mer self-similarity blocks across the candidate region. Middle track: changepoint step fit and non-overlapping repeat barcode. Bottom curve: Jukes–Cantor sequence divergence (dJC), where dips pinpoint young homogenized cores.", guide_zh: "上方三角形为窗口 k-mer 自相似热图；中部为三段变点台阶拟合与零重叠物理条形码；底部 dJC 曲线下凹处指示年轻的同质化核心区。" },
-      { id: "spacing_spec", stepUnlock: 2, crossOnly: false, title_en: "Figure 3 · Canonical 12-mer Monomer Periodicity Spectrum", title_zh: "图 3 · 规范 12-mer 串联单体周期谱", guide_en: "Plots nearest canonical 12-mer self-spacings (50–400 bp). Sharp peaks identify the de novo tandem monomer unit length (e.g., 178 bp, 155 bp, 91 bp) and dimeric harmonics, whereas retrotransposon-dominated cores show a flat baseline.", guide_zh: "统计着丝粒内部相同 12-mer 最近邻间距的分布频率。尖锐主峰直接给出从头识别的串联卫星单体长度及二聚体倍频峰；纯逆转座子着丝粒则呈平坦基线。" },
-      { id: "barcodes", stepUnlock: 3, crossOnly: false, title_en: "Figure 4 · Non-Overlapping Physical Repeat Barcodes", title_zh: "图 4 · 碱基级零重叠重复序列物理条形码", guide_en: "Partitions each centromere into strictly disjoint (0-bp overlap) repeat intervals along physical coordinates. Nested retrotransposons ≥500 bp inserted inside satellite arrays are cleanly excised as contrasting islands.", guide_zh: "按真实物理坐标展示零碱基重叠的序列拆解条形码。插入在卫星串联阵列内部的嵌套逆转座子（≥500 bp）被精准切分为独立色块。" },
-      { id: "div_hist", stepUnlock: 3, crossOnly: false, title_en: "Figure 5 · Unnormalized Physical Divergence Spectrum", title_zh: "图 5 · 未归一化物理散度质量谱", guide_en: "Stacks true physical sequence mass (Mb or kb, without percentage normalization) across Jukes–Cantor divergence (dJC) bins. Peaks left of dashed dJC = 0.03 quantify recent satellite amplifications or retrotransposon bursts.", guide_zh: "以真实物理碱基质量（Mb 或 kb，不做百分比归一化）按散度区间堆叠。dJC ≤ 0.03 虚线左侧的高峰直接定量近期卫星扩增或年轻逆转座子爆发。" },
-      { id: "onion_2d", stepUnlock: 4, crossOnly: false, title_en: "Figure 6 · Center-to-Edge Spatial Divergence Gradient ('Onion' Polarity)", title_zh: "图 6 · 中心至边缘二维散度极性图（洋葱圈演化模型）", guide_en: "Tracks sequence divergence from the centromere center (0%) toward left/right flanks (−50% to +50%) separately for satellites (SAT) and retrotransposons (REP). Central valleys indicate active homogenization or central young TE insertion.", guide_zh: "分别追踪串联卫星（SAT）与逆转座子（REP）从着丝粒中心（0%）向两侧边缘（±50%）的散度变化，检验中心同质化与亲着丝粒转座极性。" },
-      { id: "synteny_pan", stepUnlock: 4, crossOnly: true, title_en: "Figure 7 · Cross-Species / Pan-Centromere Synteny & Inversion Map", title_zh: "图 7 · 跨物种/泛着丝粒共线性与倒位重排图谱", guide_en: "Aligns homologous centromeres ordered by UPGMA repeat distance tree. Collinear ribbons mark conserved blocks, crossed ribbons reveal pericentric inversions, and unlinked segments pinpoint lineage-specific insertions.", guide_zh: "按进化树排列同源着丝粒并绘制共线性丝带：顺向丝带代表保守区块，交叉翻转丝带揭示着丝粒倒位，无丝带区指示谱系特异插入或缺失。" },
-      { id: "turnover_mantel", stepUnlock: 4, crossOnly: true, title_en: "Figure 8 · Bidirectional Repeat Turnover Flux & Pairwise Concordance", title_zh: "图 8 · 双向序列周转通量与成对距离一致性检验", guide_en: "Left: Sequence loss (−) and gain (+) per core solved via within-family minimum-cost partial flow. Right: Pairwise distance concordance across homologous centromeres.", guide_zh: "左图展示家族约束最小费用流解出的各核心区序列丢失（−）与净新增（+）通量；右图展示同源着丝粒成对结构距离一致性散点图。" }
+      { id: "dual_scan", stepUnlock: 1, crossOnly: false, vbH: 320, title_en: "Figure 1 · Whole-Chromosome Dual-Signal Localization Scan", title_zh: "图 1 · 全染色体双信号着丝粒定位扫描图", guide_en: "Gray spikes show raw 15-mer redundancy across the chromosome (including arm microsatellites). The bold colored curve shows CentAtom's centromere-specific signal, and dashed vertical lines mark the refined centromere boundaries.", guide_zh: "灰色细峰表示整条染色体上的原始 15-mer 冗余度（含臂微卫星干扰）；彩色主曲线展示 CentAtom 的着丝粒特异信号，两侧竖直虚线即为自动精修的着丝粒物理边界。" },
+      { id: "locus_portrait", stepUnlock: 2, crossOnly: false, vbH: 356, title_en: "Figure 2 · Single-Chromosome Centromere Self-Similarity & 4-Track Portrait", title_zh: "图 2 · 单染色体着丝粒序列自相似热图与四轨结构画像", guide_en: "Four aligned tracks over the refined centromere ± flanking arms (real Mb coordinates at bottom): (1) Pairwise 11-mer sequence self-similarity dot-plot triangle (darker = higher repeat identity; stripes reveal HOR blocks or retrotransposon interruptions); (2) CentAtom specificity score showing exact boundary drop-offs; (3) Full-span non-overlapping SAT / Nested REP / Flank physical barcode; (4) Local Jukes–Cantor divergence (dJC), where valleys mark young homogenized cores.", guide_zh: "沿同一真实物理坐标轴（底部 Mb 刻度，含着丝粒及两侧近着丝粒臂）对齐展示 4 层真实数据轨道：(1) 序列自相似三角热图（颜色越深代表区间之间序列相似度越高，串联卫星阵列呈高亮三角块，逆转座子插入处呈浅色条纹）；(2) CentAtom 定位特异分曲线（展示左右边界骤降位置）；(3) 全跨度零重叠物理组成条形码（区分串联卫星 SAT、嵌套逆转座子 REP 与两侧染色体臂 Flank）；(4) 局部序列散度曲线 dJC（低谷对应最年轻的同质化核心区）。" },
+      { id: "spacing_spec", stepUnlock: 2, crossOnly: false, vbH: 320, title_en: "Figure 3 · Canonical 12-mer Monomer Periodicity Spectrum", title_zh: "图 3 · 规范 12-mer 串联单体周期谱", guide_en: "Plots nearest canonical 12-mer self-spacings at 1-bp resolution (50–400 bp). Sharp peaks identify the de novo tandem monomer unit length (e.g., 178 bp CEN180, 155 bp CentO) and dimeric harmonics; use the top-right dropdown to inspect All Chromosomes or each chromosome individually.", guide_zh: "以 1 bp 精度统计着丝粒内部相同 12-mer 最近邻间距的分布频率。尖锐主峰直接给出从头识别的串联卫星单体长度（如拟南芥 178 bp）及二聚体倍频峰；右上角可切换全基因组汇总或单条染色体。" },
+      { id: "barcodes", stepUnlock: 3, crossOnly: false, vbH: 320, title_en: "Figure 4 · Non-Overlapping Physical Repeat Barcodes", title_zh: "图 4 · 碱基级零重叠重复序列物理条形码", guide_en: "Partitions each centromere into strictly disjoint (0-bp overlap) repeat intervals across 100% of its physical span. Select 'All Chrs' to compare all chromosomes to scale, or pick a single chromosome to zoom into per-family (SAT/REP cluster) sub-tracks.", guide_zh: "按真实物理坐标完整展示零碱基重叠的序列拆解条形码。选择「全部染色体」可按统一比例尺并排对比各染色体着丝粒长度与嵌套逆转座子；切换单条染色体可放大查看各重复家族簇的空间分布。" },
+      { id: "div_hist", stepUnlock: 3, crossOnly: false, vbH: 320, title_en: "Figure 5 · Unnormalized Physical Divergence Spectrum", title_zh: "图 5 · 未归一化物理散度质量谱", guide_en: "Stacks true physical sequence mass (Mb or kb, without percentage normalization) across Jukes–Cantor divergence (dJC) bins. Peaks left of dashed dJC = 0.03 quantify recent satellite amplifications or retrotransposon bursts.", guide_zh: "以真实物理碱基质量（Mb 或 kb，不做百分比归一化）按散度区间堆叠 SAT 与 REP。dJC ≤ 0.03 虚线左侧的高峰直接定量近期卫星扩增或年轻逆转座子爆发；支持切换单条染色体。" },
+      { id: "onion_2d", stepUnlock: 4, crossOnly: false, vbH: 320, title_en: "Figure 6 · Center-to-Edge Spatial Divergence Gradient ('Onion' Polarity)", title_zh: "图 6 · 中心至边缘二维散度极性图（洋葱圈演化模型）", guide_en: "Tracks sequence divergence from the centromere center (0%) toward left/right flanks (−50% to +50%) separately for satellites (SAT) and retrotransposons (REP). Central valleys indicate active homogenization or central young TE insertion.", guide_zh: "分别追踪串联卫星（SAT）与逆转座子（REP）从着丝粒中心（0%）向两侧边缘（±50%）的散度变化，检验中心同质化与亲着丝粒转座极性；右上角可切换单条染色体。" },
+      { id: "synteny_pan", stepUnlock: 4, crossOnly: true, vbH: 320, title_en: "Figure 7 · Cross-Species / Pan-Centromere Synteny & Inversion Map", title_zh: "图 7 · 跨物种/泛着丝粒共线性与倒位重排图谱", guide_en: "Exclusive to Cross-Species / Pangenome analysis: aligns homologous centromeres across genomes. Collinear ribbons mark conserved blocks, crossed ribbons reveal pericentric inversions, and unlinked segments pinpoint lineage-specific insertions.", guide_zh: "跨物种/泛基因组模式专属：按进化树排列不同基因组的同源着丝粒并绘制共线性丝带——顺向丝带代表保守区块，交叉翻转丝带揭示着丝粒倒位，无丝带区指示谱系特异插入或缺失。" },
+      { id: "turnover_mantel", stepUnlock: 4, crossOnly: true, vbH: 320, title_en: "Figure 8 · Bidirectional Repeat Turnover Flux & Pairwise Concordance", title_zh: "图 8 · 双向序列周转通量与成对距离一致性检验", guide_en: "Exclusive to Cross-Species / Pangenome analysis: Left panel shows sequence destruction/loss (−) and creation/gain (+) solved via within-cluster minimum-cost partial flow; Right panel shows pairwise distance concordance across homologous centromeres.", guide_zh: "跨物种/泛基因组模式专属：左图展示家族约束最小费用流解出的各样本序列丢失（−Destruction）与净新增（+Creation）通量；右图展示成对结构距离一致性散点图。" }
     ];
 
     // ================= STATE =================
@@ -674,7 +676,16 @@
     let mode = "single";
     let globalPalette = "nar";
     let perPlotPalette = {};
-    let selectedLocusIdx = { dual_scan: 0, locus_portrait: 0 };
+    let selectedLocusIdx = {
+      dual_scan: 0,
+      locus_portrait: 0,
+      spacing_spec: 0,
+      barcodes: 0,
+      div_hist: 0,
+      onion_2d: 0,
+      synteny_pan: 0,
+      turnover_mantel: 0
+    };
     let gridCols = 1;
     let openHelpMap = {};
     let dragOffsets = {};
@@ -1161,10 +1172,41 @@
       renderSingleCardSVG(plotId);
     }
 
+    function getPlotLocusOptions(plotId) {
+      if (!liveData) return [];
+      const fmtOpt = c => (c === "ALL" ? I18N[lang].allChrsOpt : c);
+      if (plotId === "dual_scan" && liveData.dual_scan_list?.length > 1) {
+        return liveData.dual_scan_list.map(d => fmtOpt(d.chrom));
+      }
+      if (plotId === "locus_portrait" && liveData.locus_portrait_list?.length > 1) {
+        return liveData.locus_portrait_list.map(d => fmtOpt(d.chrom));
+      }
+      if (plotId === "spacing_spec" && liveData.spacing_list?.length > 1) {
+        return liveData.spacing_list.map(d => fmtOpt(d.chrom));
+      }
+      if (plotId === "barcodes" && liveData.barcode_detail_list?.length > 1) {
+        return [I18N[lang].allChrsOpt, ...liveData.barcode_detail_list.map(d => fmtOpt(d.chrom))];
+      }
+      if (plotId === "div_hist" && liveData.div_hist_list?.length > 1) {
+        return liveData.div_hist_list.map(d => fmtOpt(d.chrom));
+      }
+      if (plotId === "onion_2d" && liveData.onion_2d_list?.length > 1) {
+        return liveData.onion_2d_list.map(d => fmtOpt(d.chrom));
+      }
+      if (plotId === "synteny_pan" && liveData.synteny_groups?.length > 1) {
+        return liveData.synteny_groups.map(d => fmtOpt(d.chrom));
+      }
+      if (plotId === "turnover_mantel" && liveData.turnover_groups?.length > 1) {
+        return liveData.turnover_groups.map(d => fmtOpt(d.chrom));
+      }
+      return [];
+    }
+
     function setPlotLocusIdx(plotId, idxStr) {
       selectedLocusIdx[plotId] = parseInt(idxStr, 10) || 0;
-      delete customTexts[plotId === "dual_scan" ? "t_ds" : "t_lp"];
-      if (plotId === "dual_scan") delete customTexts["c_ds"];
+      Object.keys(customTexts).forEach(k => {
+        if (k.startsWith(plotId + "::")) delete customTexts[k];
+      });
       renderSingleCardSVG(plotId);
     }
 
@@ -1199,9 +1241,9 @@
 
     // ================= CONTINUOUS FIGURE STREAM & AUTO-FIT SVG ENGINE =================
     function getVisibleFigures() {
-      const multiCore = liveData && liveData.n_cores >= 2;
+      const isPanGenome = mode === "cross" && (!liveData || (liveData.n_samples || 0) >= 2);
       return FIGURES.filter(f => {
-        if (f.crossOnly && mode === "single" && !multiCore) return false;
+        if (f.crossOnly && !isPanGenome) return false;
         return f.stepUnlock <= unlockedStep;
       });
     }
@@ -1219,20 +1261,16 @@
         const palOpts = `<option value="global" ${chosenPal === "global" ? "selected" : ""}>${I18N[lang].palGlobalOpt}</option>` +
           Object.entries(PALETTES).map(([k, p]) => `<option value="${k}" ${chosenPal === k ? "selected" : ""}>${lang === "en" ? p.label_en : p.label_zh}</option>`).join("");
 
+        const locusOpts = getPlotLocusOptions(fig.id);
         let locusSelectHtml = "";
-        if (fig.id === "dual_scan" && liveData?.dual_scan_list?.length > 1) {
-          const curIdx = Math.min(selectedLocusIdx.dual_scan || 0, liveData.dual_scan_list.length - 1);
-          const opts = liveData.dual_scan_list.map((d, idx) =>
-            `<option value="${idx}" ${idx === curIdx ? "selected" : ""}>${d.chrom}</option>`
+        if (locusOpts.length > 1) {
+          const curIdx = Math.min(selectedLocusIdx[fig.id] || 0, locusOpts.length - 1);
+          const optsHtml = locusOpts.map((lbl, idx) =>
+            `<option value="${idx}" ${idx === curIdx ? "selected" : ""}>${lbl}</option>`
           ).join("");
-          locusSelectHtml = `<select onchange="setPlotLocusIdx('dual_scan', this.value)" class="btn" style="padding:5px 7px;font-weight:700;color:var(--primary);">${opts}</select>`;
-        } else if (fig.id === "locus_portrait" && liveData?.locus_portrait_list?.length > 1) {
-          const curIdx = Math.min(selectedLocusIdx.locus_portrait || 0, liveData.locus_portrait_list.length - 1);
-          const opts = liveData.locus_portrait_list.map((d, idx) =>
-            `<option value="${idx}" ${idx === curIdx ? "selected" : ""}>${d.chrom}</option>`
-          ).join("");
-          locusSelectHtml = `<select onchange="setPlotLocusIdx('locus_portrait', this.value)" class="btn" style="padding:5px 7px;font-weight:700;color:var(--primary);">${opts}</select>`;
+          locusSelectHtml = `<select onchange="setPlotLocusIdx('${fig.id}', this.value)" class="btn" style="padding:5px 8px;font-weight:700;color:var(--primary);border-color:#93c5fd;background:#eff6ff;">${optsHtml}</select>`;
         }
+        const vbH = fig.vbH || 320;
 
         return `
           <article class="card" style="display:flex;flex-direction:column;gap:9px;min-width:0;">
@@ -1264,7 +1302,7 @@
             </div>
 
             <div class="svg-frame">
-              <svg id="svg-${fig.id}" data-plot-id="${fig.id}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 320" class="font-arial" style="width:100%;height:auto;display:block;background:#ffffff;"></svg>
+              <svg id="svg-${fig.id}" data-plot-id="${fig.id}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 ${vbH}" class="font-arial" style="width:100%;height:auto;display:block;background:#ffffff;"></svg>
             </div>
           </article>
         `;
@@ -1341,11 +1379,33 @@
       });
     }
 
+    function lerpHex(hexA, hexB, t) {
+      const clampT = Math.max(0, Math.min(1, t));
+      const parse = h => {
+        const s = (h || "#3b82f6").replace("#", "");
+        const full = s.length === 3 ? s.split("").map(c => c + c).join("") : s;
+        return [parseInt(full.slice(0, 2), 16) || 0, parseInt(full.slice(2, 4), 16) || 0, parseInt(full.slice(4, 6), 16) || 0];
+      };
+      const [r1, g1, b1] = parse(hexA);
+      const [r2, g2, b2] = parse(hexB);
+      const toHex = n => Math.round(n).toString(16).padStart(2, "0");
+      return `#${toHex(r1 + (r2 - r1) * clampT)}${toHex(g1 + (g2 - g1) * clampT)}${toHex(b1 + (b2 - b1) * clampT)}`;
+    }
+
+    function selfSimColor(val, pal) {
+      const v = Math.max(0, Math.min(1, val || 0));
+      if (v < 0.06) return "#f8fafc";
+      if (v < 0.25) return lerpHex("#eef2f6", pal.sat2, (v - 0.06) / 0.19);
+      if (v < 0.62) return lerpHex(pal.sat2, pal.sat, (v - 0.25) / 0.37);
+      return lerpHex(pal.sat, pal.rep, (v - 0.62) / 0.38);
+    }
+
     // ================= RENDER ALL 8 REAL / PREVIEW ARIAL VECTOR FIGURES =================
     function renderSingleCardSVG(plotId) {
       const svg = document.getElementById("svg-" + plotId);
       if (!svg) return;
       const pal = PALETTES[perPlotPalette[plotId] || globalPalette] || PALETTES.nar;
+      const pk = sub => `${plotId}::${sub}`;
       let m = "";
 
       if (plotId === "dual_scan") {
@@ -1379,25 +1439,29 @@
             curve += `L ${x.toFixed(1)} ${(250 - g * 172).toFixed(1)} `;
           }
         }
+        const midTickX = Math.max(122, Math.min(542, (c0X + c1X) * 0.5));
         m = `
           <rect x="${c0X.toFixed(1)}" y="58" width="${(c1X - c0X).toFixed(1)}" height="194" fill="${pal.truth}" opacity="0.78"/>
           <line x1="68" y1="252" x2="644" y2="252" stroke="#334155" stroke-width="1.3"/>
           <line x1="68" y1="58" x2="68" y2="252" stroke="#334155" stroke-width="1.3"/>
+          <text x="62" y="254" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">0.0</text>
+          <text x="62" y="160" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">0.5</text>
+          <text x="62" y="66" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">1.0</text>
           ${spikes}
           <path d="${curve}" fill="none" stroke="${pal.rep}" stroke-width="2.4"/>
           <line x1="${c0X.toFixed(1)}" y1="58" x2="${c0X.toFixed(1)}" y2="252" stroke="${pal.sat}" stroke-dasharray="4,3" stroke-width="1.4"/>
           <line x1="${c1X.toFixed(1)}" y1="58" x2="${c1X.toFixed(1)}" y2="252" stroke="${pal.sat}" stroke-dasharray="4,3" stroke-width="1.4"/>
           <text x="68" y="270" font-family="Arial" font-size="11" fill="#334155">0 Mb</text>
-          <text x="${((c0X + c1X) * 0.5 - 18).toFixed(1)}" y="270" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${midMb}</text>
-          <text x="592" y="270" font-family="Arial" font-size="11" fill="#334155">${maxMb}</text>
-          ${dg(plotId, "title", 68, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_ds", titleDef)}</text>`, "t_ds")}
-          ${dg(plotId, "ylab", 22, 210, `<text transform="rotate(-90)" font-family="Arial" font-size="11.5" fill="#1e293b">${txt("y_ds", "Centromere specificity score")}</text>`, "y_ds")}
-          ${dg(plotId, "xlab", 275, 298, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt("x_ds", "Chromosome coordinate (Mb)")}</text>`, "x_ds")}
-          ${dg(plotId, "callout", Math.min(460, c1X + 14), 138, `
+          <text x="${midTickX.toFixed(1)}" y="270" text-anchor="middle" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${midMb}</text>
+          <text x="644" y="270" text-anchor="end" font-family="Arial" font-size="11" fill="#334155">${maxMb}</text>
+          ${dg(plotId, "title", 68, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt(pk("t"), titleDef)}</text>`, pk("t"))}
+          ${dg(plotId, "ylab", 22, 210, `<text transform="rotate(-90)" font-family="Arial" font-size="11.5" fill="#1e293b">${txt(pk("y"), "Centromere specificity score")}</text>`, pk("y"))}
+          ${dg(plotId, "xlab", 275, 298, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt(pk("x"), "Chromosome coordinate (Mb)")}</text>`, pk("x"))}
+          ${dg(plotId, "callout", Math.min(452, c1X + 14), 138, `
             <rect class="autofit-rect" x="0" y="-16" width="168" height="42" rx="5" fill="#ffffff" stroke="${pal.rep}" stroke-width="1.2"/>
-            <text x="6" y="2" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("c_ds", callDef)}</text>
+            <text x="6" y="2" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt(pk("c"), callDef)}</text>
             <text x="6" y="18" font-family="Arial" font-size="10.5" fill="${pal.rep}">${ds ? "SNR = " + ds.snr : "CENH3 IoU = 0.873"}</text>
-          `, "c_ds", true)}
+          `, pk("c"), true)}
           ${dg(plotId, "legend", 452, 58, `
             <rect class="autofit-rect" x="0" y="0" width="188" height="56" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>
             <rect x="8" y="8" width="14" height="8" fill="${pal.truth}"/><text x="28" y="16" font-family="Arial" font-size="10.5" fill="#1e293b">Refined centromere core</text>
@@ -1406,145 +1470,345 @@
           `, "", true)}
         `;
       } else if (plotId === "locus_portrait") {
+        // 4-Track Real-Data Centromere Portrait (viewBox 0 0 700 356)
         const lpList = liveData?.locus_portrait_list;
         const lp = (lpList && lpList.length)
           ? lpList[Math.min(selectedLocusIdx.locus_portrait || 0, lpList.length - 1)]
           : liveData?.locus_portrait;
-        let barRects = "", dPath = "M 180 264 ";
-        const tDef = lp ? `Single-Locus Portrait: ${lp.label} (${lp.start_mb}–${lp.end_mb} Mb)` : "Single-Locus Portrait: Arabidopsis Col-0 CEN4 (Bipartite HOR)";
+
+        const X0 = 144, X1 = 656, W = 512;
+        const coreU0 = lp ? lp.core_u0 : 0.18;
+        const coreU1 = lp ? lp.core_u1 : 0.82;
+        const cX0 = X0 + coreU0 * W;
+        const cX1 = Math.max(cX0 + 8, X0 + coreU1 * W);
+        const wStartMb = lp ? lp.win_start_mb : 13.88;
+        const wEndMb = lp ? lp.win_end_mb : 18.20;
+        const cStartMb = lp ? lp.start_mb : 14.60;
+        const cEndMb = lp ? lp.end_mb : 17.48;
+        const coreSizeMb = lp ? lp.core_mb : 2.88;
+        const tDef = lp
+          ? `Centromere Portrait: ${lp.label} (${cStartMb}–${cEndMb} Mb, Core ${coreSizeMb} Mb)`
+          : "Centromere Portrait: Arabidopsis Col-0 Chr4 (14.60–17.48 Mb, Core 2.88 Mb)";
+
+        // Track 1 (y = 50..174): Real N x N pairwise sequence self-similarity triangular dot-plot
+        const N = (lp && lp.selfsim_n) ? lp.selfsim_n : 28;
+        let triVals = (lp && lp.selfsim_tri && lp.selfsim_tri.length === (N * (N + 1)) / 2) ? lp.selfsim_tri : null;
+        if (!triVals) {
+          triVals = [];
+          for (let i = 0; i < N; i++) {
+            for (let j = i; j < N; j++) {
+              const inCoreI = (i / N >= 0.18 && i / N <= 0.82);
+              const inCoreJ = (j / N >= 0.18 && j / N <= 0.82);
+              const teGap = (i === 13 || j === 13 || i === 19 || j === 19);
+              const sameSub = ((i < 14 && j < 14) || (i >= 14 && j >= 14));
+              const v = (i === j) ? 1.0 : (!inCoreI || !inCoreJ ? 0.02 : (teGap ? 0.12 : (sameSub ? 0.82 : 0.36)));
+              triVals.push(v);
+            }
+          }
+        }
+        const bw = W / N;
+        const triH = 122;
+        const stepH = triH / N;
+        let triCells = "";
+        let kIdx = 0;
+        for (let i = 0; i < N; i++) {
+          for (let j = i; j < N; j++) {
+            const val = triVals[kIdx++];
+            const d = j - i;
+            const cx = X0 + (i + j + 1) * 0.5 * bw;
+            const cy = 174 - (d + 0.5) * stepH;
+            const hw = bw * 0.52;
+            const hh = stepH * 0.54;
+            const col = selfSimColor(val, pal);
+            if (d === 0) {
+              triCells += `<polygon points="${(cx - hw).toFixed(1)},174 ${cx.toFixed(1)},${(174 - stepH * 0.95).toFixed(1)} ${(cx + hw).toFixed(1)},174" fill="${col}"/>`;
+            } else {
+              triCells += `<polygon points="${cx.toFixed(1)},${(cy - hh).toFixed(1)} ${(cx + hw).toFixed(1)},${cy.toFixed(1)} ${cx.toFixed(1)},${(cy + hh).toFixed(1)} ${(cx - hw).toFixed(1)},${cy.toFixed(1)}" fill="${col}" stroke="${col}" stroke-width="0.35"/>`;
+            }
+          }
+        }
+
+        // Colorbar for Track 1 (top-right)
+        let cbar = "";
+        for (let s = 0; s < 6; s++) {
+          const swCol = selfSimColor(s / 5, pal);
+          cbar += `<rect x="${548 + s * 17}" y="52" width="17.4" height="9" fill="${swCol}"/>`;
+        }
+
+        // Track 2 (y = 186..220): Windowed CentAtom Specificity Score
+        let scoreLine = "", scoreFill = "";
+        if (lp && lp.score_pts && lp.score_pts.length >= 2) {
+          lp.score_pts.forEach((pt, idx) => {
+            const sx = X0 + pt[0] * W;
+            const sy = 219 - pt[1] * 30;
+            scoreLine += `${idx === 0 ? "M" : "L"} ${sx.toFixed(1)} ${sy.toFixed(1)} `;
+          });
+          const xFirst = (X0 + lp.score_pts[0][0] * W).toFixed(1);
+          const xLast = (X0 + lp.score_pts[lp.score_pts.length - 1][0] * W).toFixed(1);
+          scoreFill = `${scoreLine} L ${xLast} 220 L ${xFirst} 220 Z`;
+        } else {
+          scoreLine = `M ${X0} 218 L ${(cX0 - 6).toFixed(1)} 216 L ${(cX0 + 8).toFixed(1)} 190 L ${(0.5 * (cX0 + cX1)).toFixed(1)} 192 L ${(cX1 - 8).toFixed(1)} 190 L ${(cX1 + 6).toFixed(1)} 216 L ${X1} 218`;
+          scoreFill = `${scoreLine} L ${X1} 220 L ${X0} 220 Z`;
+        }
+
+        // Track 3 (y = 232..254): Full-Span Non-Overlapping Repeat Barcode (Flank + SAT + Nested REP)
+        let barRects = "";
         if (lp && lp.segments && lp.segments.length) {
           lp.segments.forEach(s => {
-            const x = 180 + s.u0 * 344;
-            const w = Math.max(1.5, (s.u1 - s.u0) * 344);
-            const col = s.ch === "SAT" ? pal.sat : pal.rep;
-            barRects += `<rect x="${x.toFixed(1)}" y="200" width="${w.toFixed(1)}" height="20" fill="${col}"/>`;
+            const sx = X0 + s.u0 * W;
+            const sw = Math.max(1.3, (s.u1 - s.u0) * W);
+            const col = s.ch === "SAT" ? ((s.cls && s.cls.endsWith("002")) ? pal.sat2 : pal.sat) : pal.rep;
+            barRects += `<rect x="${sx.toFixed(1)}" y="232" width="${sw.toFixed(1)}" height="22" fill="${col}"/>`;
           });
-          const maxD = Math.max(...lp.bin_djc, 0.08);
-          lp.bin_djc.forEach((d, idx) => {
-            const x = 180 + (idx / Math.max(1, lp.bin_djc.length - 1)) * 344;
-            const y = 272 - (d / maxD) * 42;
-            dPath += `${idx === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)} `;
-          });
+        } else if (lp) {
+          // Step 2 preview before atomize finishes: show refined core span cleanly
+          barRects += `<rect x="${cX0.toFixed(1)}" y="232" width="${(cX1 - cX0).toFixed(1)}" height="22" fill="${pal.sat}" opacity="0.8"/>`;
         } else {
-          for (let i = 0; i < 66; i++) {
-            const col = (i % 10 === 4) ? pal.rep : (i < 33 ? pal.sat : pal.sat2);
-            barRects += `<rect x="${180 + i * 5.2}" y="200" width="4.6" height="20" fill="${col}"/>`;
+          for (let k = cX0; k < cX1 - 5; k += 6) {
+            const col = (Math.round(k) % 42 === 0) ? pal.rep : (k < 0.5 * (cX0 + cX1) ? pal.sat : pal.sat2);
+            barRects += `<rect x="${k.toFixed(1)}" y="232" width="5.6" height="22" fill="${col}"/>`;
           }
-          dPath = "M 180 266 Q 266 234 352 259 Q 438 236 524 268";
         }
+
+        // Track 4 (y = 268..308): Local Sequence Divergence (dJC)
+        const maxD = Math.max(lp?.max_djc || 0.08, 0.04);
+        let dPath = "", dFill = "";
+        if (lp && lp.bin_djc && lp.bin_djc.some(v => v !== null)) {
+          let firstX = null, lastX = null;
+          lp.bin_djc.forEach((d, idx) => {
+            if (d === null || d === undefined) return;
+            const x = cX0 + (idx / Math.max(1, lp.bin_djc.length - 1)) * (cX1 - cX0);
+            const y = 307 - Math.min(1, d / maxD) * 35;
+            if (firstX === null) firstX = x;
+            lastX = x;
+            dPath += `${dPath ? "L" : "M"} ${x.toFixed(1)} ${y.toFixed(1)} `;
+          });
+          if (firstX !== null && lastX !== null) {
+            dFill = `${dPath} L ${lastX.toFixed(1)} 308 L ${firstX.toFixed(1)} 308 Z`;
+          }
+        } else {
+          dPath = `M ${cX0.toFixed(1)} 280 Q ${(cX0 + (cX1 - cX0) * 0.35).toFixed(1)} 304 ${(0.5 * (cX0 + cX1)).toFixed(1)} 296 Q ${(cX0 + (cX1 - cX0) * 0.75).toFixed(1)} 303 ${cX1.toFixed(1)} 279`;
+          dFill = `${dPath} L ${cX1.toFixed(1)} 308 L ${cX0.toFixed(1)} 308 Z`;
+        }
+
+        const showFlankL = (cX0 - X0) > 54;
+        const showFlankR = (X1 - cX1) > 54;
+
         m = `
-          <polygon points="72,166 355,42 638,166" fill="#f8fafc" stroke="#94a3b8" stroke-width="1"/>
-          <polygon points="180,166 266,90 352,166" fill="${pal.sat}" opacity="0.38"/>
-          <polygon points="352,166 438,90 524,166" fill="${pal.sat2}" opacity="0.42"/>
-          <polyline points="72,186 180,186 180,172 524,172 524,186 638,186" fill="none" stroke="#0f172a" stroke-width="1.8"/>
-          <line x1="180" y1="76" x2="180" y2="278" stroke="#0f172a" stroke-dasharray="4,3"/>
-          <line x1="524" y1="76" x2="524" y2="278" stroke="#0f172a" stroke-dasharray="4,3"/>
-          <rect x="72" y="200" width="566" height="20" fill="#f1f5f9" stroke="#64748b"/>
+          <!-- Track 1: Real Sequence Self-Similarity Triangular Dot-Plot -->
+          <polygon points="${X0},174 ${(X0 + W * 0.5).toFixed(1)},52 ${X1},174" fill="#f8fafc" stroke="#cbd5e1" stroke-width="0.9"/>
+          ${triCells}
+          <polygon points="${X0},174 ${(X0 + W * 0.5).toFixed(1)},52 ${X1},174" fill="none" stroke="#94a3b8" stroke-width="0.9"/>
+
+          <!-- Track 1 Legend (left) & Identity Colorbar (right) -->
+          <rect x="146" y="52" width="9" height="9" fill="${pal.sat}"/><text x="158" y="60" font-family="Arial" font-size="9.5" fill="#334155">SAT I</text>
+          <rect x="192" y="52" width="9" height="9" fill="${pal.sat2}"/><text x="204" y="60" font-family="Arial" font-size="9.5" fill="#334155">SAT II</text>
+          <rect x="242" y="52" width="9" height="9" fill="${pal.rep}"/><text x="254" y="60" font-family="Arial" font-size="9.5" fill="#334155">Nested REP</text>
+          <rect x="318" y="52" width="9" height="9" fill="#e2e8f0" stroke="#94a3b8" stroke-width="0.6"/><text x="330" y="60" font-family="Arial" font-size="9.5" fill="#475569">Flank</text>
+
+          ${cbar}
+          <rect x="548" y="52" width="102" height="9" fill="none" stroke="#64748b" stroke-width="0.7"/>
+          <text x="548" y="72" font-family="Arial" font-size="9" fill="#475569">0%</text>
+          <text x="599" y="72" text-anchor="middle" font-family="Arial" font-size="9" fill="#334155">Identity</text>
+          <text x="650" y="72" text-anchor="end" font-family="Arial" font-size="9" fill="#475569">100%</text>
+
+          <!-- Track 2: CentAtom Specificity Score -->
+          <rect x="${X0}" y="186" width="${W}" height="34" fill="#f8fafc" stroke="#cbd5e1" stroke-width="0.9"/>
+          <rect x="${cX0.toFixed(1)}" y="186" width="${(cX1 - cX0).toFixed(1)}" height="34" fill="${pal.truth}" opacity="0.65"/>
+          <path d="${scoreFill}" fill="${pal.rep}" opacity="0.16"/>
+          <path d="${scoreLine}" fill="none" stroke="${pal.rep}" stroke-width="2.0"/>
+          <text x="139" y="194" text-anchor="end" font-family="Arial" font-size="9" fill="#64748b">1.0</text>
+          <text x="139" y="220" text-anchor="end" font-family="Arial" font-size="9" fill="#64748b">0.0</text>
+
+          <!-- Track 3: Full-Span Non-Overlapping Repeat Barcode -->
+          <rect x="${X0}" y="232" width="${W}" height="22" fill="#e2e8f0" stroke="#475569" stroke-width="1"/>
           ${barRects}
-          <path d="${dPath}" fill="none" stroke="${pal.sat}" stroke-width="2.4"/>
-          <line x1="72" y1="278" x2="638" y2="278" stroke="#334155"/>
-          ${dg(plotId, "title", 72, 28, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_lp", tDef)}</text>`, "t_lp")}
-          ${dg(plotId, "sub1", 210, 144, `<text font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("s1_lp", "SAT / Core Block I")}</text>`, "s1_lp")}
-          ${dg(plotId, "sub2", 384, 144, `<text font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("s2_lp", "SAT / Core Block II")}</text>`, "s2_lp")}
-          ${dg(plotId, "xlab", 258, 302, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt("x_lp", "Pericentromeric candidate coordinate")}</text>`, "x_lp")}
+          <rect x="${X0}" y="232" width="${W}" height="22" fill="none" stroke="#334155" stroke-width="1"/>
+
+          <!-- Track 4: Local Sequence Divergence (dJC) -->
+          <rect x="${X0}" y="268" width="${W}" height="40" fill="#f8fafc" stroke="#cbd5e1" stroke-width="0.9"/>
+          <path d="${dFill}" fill="${pal.sat}" opacity="0.16"/>
+          <path d="${dPath}" fill="none" stroke="${pal.sat}" stroke-width="2.2"/>
+          <text x="139" y="276" text-anchor="end" font-family="Arial" font-size="9" fill="#64748b">${maxD.toFixed(2)}</text>
+          <text x="139" y="308" text-anchor="end" font-family="Arial" font-size="9" fill="#64748b">0.00</text>
+
+          <!-- Aligned Core Boundary Dashed Guides & Genomic Mb Axis -->
+          <line x1="${cX0.toFixed(1)}" y1="174" x2="${cX0.toFixed(1)}" y2="314" stroke="#0f172a" stroke-dasharray="4,3" stroke-width="1.3"/>
+          <line x1="${cX1.toFixed(1)}" y1="174" x2="${cX1.toFixed(1)}" y2="314" stroke="#0f172a" stroke-dasharray="4,3" stroke-width="1.3"/>
+          <line x1="${X0}" y1="314" x2="${X1}" y2="314" stroke="#334155" stroke-width="1.3"/>
+
+          ${showFlankL ? `<text x="${X0}" y="328" font-family="Arial" font-size="10" fill="#64748b">${wStartMb} Mb</text>` : ""}
+          <text x="${cX0.toFixed(1)}" y="328" text-anchor="middle" font-family="Arial" font-size="10.5" font-weight="bold" fill="#0f172a">${cStartMb} Mb</text>
+          <text x="${cX1.toFixed(1)}" y="328" text-anchor="middle" font-family="Arial" font-size="10.5" font-weight="bold" fill="#0f172a">${cEndMb} Mb</text>
+          ${showFlankR ? `<text x="${X1}" y="328" text-anchor="end" font-family="Arial" font-size="10" fill="#64748b">${wEndMb} Mb</text>` : ""}
+
+          <!-- Left Track Labels & Title (Draggable & Editable Arial) -->
+          ${dg(plotId, "title", 22, 27, `<text font-family="Arial" font-size="13.5" font-weight="bold" fill="#0f172a">${txt(pk("t"), tDef)}</text>`, pk("t"))}
+          ${dg(plotId, "trk1", 128, 112, `<text text-anchor="end" font-family="Arial" font-size="10.5" font-weight="bold" fill="#1e293b">${txt(pk("l1"), "1. Self-Similarity")}</text><text y="13" text-anchor="end" font-family="Arial" font-size="9.5" fill="#64748b">(11-mer dot-plot)</text>`, pk("l1"))}
+          ${dg(plotId, "trk2", 122, 206, `<text text-anchor="end" font-family="Arial" font-size="10.5" font-weight="bold" fill="#1e293b">${txt(pk("l2"), "2. Specificity")}</text>`, pk("l2"))}
+          ${dg(plotId, "trk3", 128, 247, `<text text-anchor="end" font-family="Arial" font-size="10.5" font-weight="bold" fill="#1e293b">${txt(pk("l3"), "3. Repeat Track")}</text>`, pk("l3"))}
+          ${dg(plotId, "trk4", 116, 292, `<text text-anchor="end" font-family="Arial" font-size="10.5" font-weight="bold" fill="#1e293b">${txt(pk("l4"), "4. dJC Div.")}</text>`, pk("l4"))}
+          ${dg(plotId, "xlab", 272, 347, `<text font-family="Arial" font-size="11.5" fill="#1e293b">${txt(pk("x"), "Genomic coordinate across centromere & flanks (Mb)")}</text>`, pk("x"))}
         `;
       } else if (plotId === "spacing_spec") {
-        const sp = liveData?.spacing;
+        const spList = liveData?.spacing_list;
+        const sp = (spList && spList.length)
+          ? spList[Math.min(selectedLocusIdx.spacing_spec || 0, spList.length - 1)]
+          : liveData?.spacing;
         let path = "M 75 252 ";
-        let domBp = sp?.dom_period || 178;
-        let dimBp = sp?.dimer_period || 356;
+        let domBp = (sp && sp.dom_period !== undefined) ? sp.dom_period : 178;
+        let dimBp = (sp && sp.dimer_period !== undefined) ? sp.dimer_period : 356;
+        let pkY = 76;
+        let dimY = 148;
         if (sp && sp.lags && sp.lags.length) {
           sp.lags.forEach((lag, i) => {
             const x = 75 + ((lag - 50) / 350) * 550;
             const y = 252 - sp.density[i] * 176;
+            if (lag === domBp) pkY = y;
+            if (lag === dimBp) dimY = Math.max(88, y - 18);
             path += `${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)} `;
           });
         } else {
-          for (let lag = 50; lag <= 400; lag += 3) {
+          for (let lag = 50; lag <= 400; lag += 1) {
             const x = 75 + ((lag - 50) / 350) * 550;
-            const p1 = Math.exp(-0.5 * Math.pow((lag - 178) / 4.5, 2)) * 172;
-            const p2 = Math.exp(-0.5 * Math.pow((lag - 356) / 6.0, 2)) * 82;
-            path += `L ${x.toFixed(1)} ${(252 - p1 - p2 - 3).toFixed(1)} `;
+            const p1 = Math.exp(-0.5 * Math.pow((lag - 178) / 3.8, 2)) * 174;
+            const p2 = Math.exp(-0.5 * Math.pow((lag - 356) / 5.2, 2)) * 84;
+            path += `${lag === 50 ? "M" : "L"} ${x.toFixed(1)} ${(252 - p1 - p2 - 2).toFixed(1)} `;
           }
+          pkY = 76;
+          dimY = 146;
         }
         const pkX = domBp > 0 ? (75 + ((domBp - 50) / 350) * 550) : 276;
-        const dimX = dimBp > 0 ? Math.min(615, 75 + ((dimBp - 50) / 350) * 550) : 556;
+        const dimX = dimBp > 0 ? Math.min(608, 75 + ((dimBp - 50) / 350) * 550) : 556;
         const domTxt = domBp > 0 ? `Dominant monomer: ${domBp} bp` : "No tandem monomer peak (TE-dominated)";
+        const subLbl = (sp && sp.chrom && sp.chrom !== "ALL") ? ` — ${sp.chrom}` : "";
         m = `
           <line x1="75" y1="252" x2="635" y2="252" stroke="#334155" stroke-width="1.3"/>
           <line x1="75" y1="54" x2="75" y2="252" stroke="#334155" stroke-width="1.3"/>
+          <text x="69" y="254" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">0.0</text>
+          <text x="69" y="164" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">0.5</text>
+          <text x="69" y="78" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">1.0</text>
           <path d="${path} L 625 252 L 75 252 Z" fill="${pal.sat}" opacity="0.22"/>
-          <path d="${path}" fill="none" stroke="${pal.sat}" stroke-width="2.4"/>
-          <line x1="${pkX.toFixed(1)}" y1="77" x2="${(pkX + 24).toFixed(1)}" y2="77" stroke="${pal.sat}" stroke-dasharray="3,2" stroke-width="1.2"/>
-          <circle cx="${pkX.toFixed(1)}" cy="77" r="3" fill="${pal.sat}"/>
+          <path d="${path}" fill="none" stroke="${pal.sat}" stroke-width="2.2"/>
+          ${domBp > 0 ? `<line x1="${pkX.toFixed(1)}" y1="${pkY.toFixed(1)}" x2="${(pkX + 24).toFixed(1)}" y2="${pkY.toFixed(1)}" stroke="${pal.sat}" stroke-dasharray="3,2" stroke-width="1.2"/><circle cx="${pkX.toFixed(1)}" cy="${pkY.toFixed(1)}" r="3.4" fill="${pal.sat}"/>` : ""}
           <text x="75" y="270" font-family="Arial" font-size="11" fill="#334155">50 bp</text>
-          ${domBp > 0 ? `<text x="${(pkX - 14).toFixed(1)}" y="270" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${domBp} bp</text>` : ""}
-          <text x="588" y="270" font-family="Arial" font-size="11" fill="#334155">400 bp</text>
-          ${dg(plotId, "title", 75, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_sp", "Canonical 12-mer Self-Spacing Monomer Spectrum")}</text>`, "t_sp")}
-          ${dg(plotId, "ylab", 26, 206, `<text transform="rotate(-90)" font-family="Arial" font-size="11.5" fill="#1e293b">${txt("y_sp", "Normalized spacing density")}</text>`, "y_sp")}
-          ${dg(plotId, "pk1", Math.min(430, pkX + 28), 78, `
+          ${domBp > 0 ? `<text x="${pkX.toFixed(1)}" y="270" text-anchor="middle" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${domBp} bp</text>` : ""}
+          <text x="625" y="270" text-anchor="end" font-family="Arial" font-size="11" fill="#334155">400 bp</text>
+          ${dg(plotId, "title", 75, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt(pk("t"), "Canonical 12-mer Self-Spacing Monomer Spectrum" + subLbl)}</text>`, pk("t"))}
+          ${dg(plotId, "ylab", 26, 206, `<text transform="rotate(-90)" font-family="Arial" font-size="11.5" fill="#1e293b">${txt(pk("y"), "Normalized spacing density")}</text>`, pk("y"))}
+          ${dg(plotId, "pk1", Math.min(425, pkX + 28), Math.max(76, pkY + 2), `
             <rect class="autofit-rect" x="0" y="-14" width="180" height="26" rx="4" fill="#ffffff" stroke="${pal.sat}" stroke-width="1.3"/>
-            <text x="4" y="3" font-family="Arial" font-size="11.5" font-weight="bold" fill="${pal.sat}">${txt("p1_sp", domTxt)}</text>
-          `, "p1_sp", true)}
-          ${dimBp > 0 ? dg(plotId, "pk2", dimX, 146, `
+            <text x="4" y="3" font-family="Arial" font-size="11.5" font-weight="bold" fill="${pal.sat}">${txt(pk("p1"), domTxt)}</text>
+          `, pk("p1"), true)}
+          ${dimBp > 0 ? dg(plotId, "pk2", dimX, dimY, `
             <rect class="autofit-rect" x="-60" y="-14" width="120" height="24" rx="4" fill="#ffffff" stroke="${pal.sat2}" stroke-width="1.2"/>
-            <text x="0" y="2" text-anchor="middle" font-family="Arial" font-size="11" font-weight="bold" fill="${pal.sat2}">${txt("p2_sp", "2× Dimer (" + dimBp + " bp)")}</text>
-          `, "p2_sp", true) : ""}
-          ${dg(plotId, "xlab", 270, 298, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt("x_sp", "12-mer repeat lag distance (bp)")}</text>`, "x_sp")}
+            <text x="0" y="2" text-anchor="middle" font-family="Arial" font-size="11" font-weight="bold" fill="${pal.sat2}">${txt(pk("p2"), "2× Dimer (" + dimBp + " bp)")}</text>
+          `, pk("p2"), true) : ""}
+          ${dg(plotId, "xlab", 270, 298, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt(pk("x"), "12-mer repeat lag distance (bp)")}</text>`, pk("x"))}
         `;
       } else if (plotId === "barcodes") {
-        const tracks = (liveData?.barcodes && liveData.barcodes.length) ? liveData.barcodes : null;
-        let rows = "";
-        const maxLabelMb = liveData?.max_core_mb || 4.0;
-        if (tracks) {
-          const gap = Math.min(38, Math.floor(192 / Math.max(1, tracks.length)));
-          const bh = Math.max(8, Math.min(18, gap - 4));
-          tracks.forEach((tr, r) => {
-            const y = 70 + r * gap;
-            const fullW = Math.max(40, tr.span_frac * 485);
-            rows += dg(plotId, "lbl_" + r, 122, y + bh * 0.78, `<text text-anchor="end" font-family="Arial" font-size="${bh < 12 ? 9.5 : 11}" font-weight="bold" fill="#0f172a">${txt("bc_" + r, tr.label)}</text>`, "bc_" + r);
-            rows += `<rect x="134" y="${y}" width="${fullW.toFixed(1)}" height="${bh}" fill="#f1f5f9" stroke="#334155"/>`;
-            tr.segments.forEach(s => {
-              const sx = 134 + s.u0 * 485;
-              const sw = Math.max(1.2, (s.u1 - s.u0) * 485);
-              const col = s.ch === "SAT" ? (s.cls.endsWith("001") ? pal.sat : pal.sat2) : pal.rep;
-              rows += `<rect x="${sx.toFixed(1)}" y="${y}" width="${sw.toFixed(1)}" height="${bh}" fill="${col}"/>`;
+        const bcIdx = selectedLocusIdx.barcodes || 0;
+        const detList = liveData?.barcode_detail_list || [];
+        const singleDet = (bcIdx > 0 && detList.length > 1) ? detList[Math.min(bcIdx - 1, detList.length - 1)] : null;
+
+        if (singleDet) {
+          // Single-chromosome zoomed multi-cluster repeat breakdown
+          const X0 = 148, W = 472;
+          let compRects = "";
+          singleDet.segments.forEach(s => {
+            const sx = X0 + s.u0 * W;
+            const sw = Math.max(1.3, (s.u1 - s.u0) * W);
+            const col = s.ch === "SAT" ? ((s.cls && s.cls.endsWith("002")) ? pal.sat2 : pal.sat) : pal.rep;
+            compRects += `<rect x="${sx.toFixed(1)}" y="68" width="${sw.toFixed(1)}" height="24" fill="${col}"/>`;
+          });
+          let subRows = "";
+          (singleDet.sub_tracks || []).forEach((st, idx) => {
+            const y = 114 + idx * 34;
+            const cCol = st.channel === "SAT" ? (idx === 0 ? pal.sat : pal.sat2) : (idx % 2 === 0 ? pal.rep : pal.rep2);
+            subRows += dg(plotId, "slbl_" + idx, 138, y + 14, `<text text-anchor="end" font-family="Arial" font-size="10.5" font-weight="bold" fill="#1e293b">${txt(pk("sub_" + idx), st.name)}</text>`, pk("sub_" + idx));
+            subRows += `<rect x="${X0}" y="${y}" width="${W}" height="18" fill="#f8fafc" stroke="#cbd5e1"/>`;
+            st.segments.forEach(s => {
+              const sx = X0 + s.u0 * W;
+              const sw = Math.max(1.5, (s.u1 - s.u0) * W);
+              subRows += `<rect x="${sx.toFixed(1)}" y="${y}" width="${sw.toFixed(1)}" height="18" fill="${cCol}"/>`;
             });
+            subRows += `<text x="${X0 + W + 8}" y="${y + 13}" font-family="Arial" font-size="10" fill="#334155">${st.pct}%</text>`;
           });
+          const midMb = ((singleDet.start_mb + singleDet.end_mb) * 0.5).toFixed(3);
+          m = `
+            ${dg(plotId, "clbl", 138, 84, `<text text-anchor="end" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt(pk("comp"), singleDet.chrom + " Total")}</text>`, pk("comp"))}
+            <rect x="${X0}" y="68" width="${W}" height="24" fill="#f1f5f9" stroke="#334155"/>
+            ${compRects}
+            <text x="${X0 + W + 8}" y="84" font-family="Arial" font-size="10" font-weight="bold" fill="#0f172a">${singleDet.core_mb} Mb</text>
+            ${subRows}
+            <line x1="${X0}" y1="264" x2="${X0 + W}" y2="264" stroke="#334155"/>
+            <text x="${X0}" y="280" font-family="Arial" font-size="10.5" font-weight="bold" fill="#0f172a">${singleDet.start_mb} Mb</text>
+            <text x="${X0 + W * 0.5}" y="280" text-anchor="middle" font-family="Arial" font-size="10.5" fill="#475569">${midMb} Mb</text>
+            <text x="${X0 + W}" y="280" text-anchor="end" font-family="Arial" font-size="10.5" font-weight="bold" fill="#0f172a">${singleDet.end_mb} Mb</text>
+            ${dg(plotId, "title", 54, 28, `<text font-family="Arial" font-size="13.5" font-weight="bold" fill="#0f172a">${txt(pk("t"), "Single-Centromere Repeat Family Decomposition: " + singleDet.label)}</text>`, pk("t"))}
+            ${dg(plotId, "xlab", 268, 302, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt(pk("x"), "Genomic coordinate along centromere (Mb)")}</text>`, pk("x"))}
+          `;
         } else {
-          ["Col-0", "Ler-0", "IP-Cat-0", "Cvi-0", "Tanz-1"].forEach((a, r) => {
-            const y = 70 + r * 38;
-            const len = [320, 285, 475, 420, 370][r];
-            rows += dg(plotId, "lbl_" + r, 122, y + 14, `<text text-anchor="end" font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt("bc_" + r, a)}</text>`, "bc_" + r);
-            rows += `<rect x="134" y="${y}" width="${len}" height="19" fill="#f1f5f9" stroke="#334155"/>`;
-            for (let k = 134; k < 134 + len - 8; k += 9) {
-              const c = (k % 36 === 0) ? pal.rep : (k < 290 ? pal.sat : pal.sat2);
-              rows += `<rect x="${k}" y="${y}" width="8" height="19" fill="${c}"/>`;
-            }
-          });
+          const tracks = (liveData?.barcodes && liveData.barcodes.length) ? liveData.barcodes : null;
+          let rows = "";
+          const maxLabelMb = liveData?.max_core_mb || 4.0;
+          if (tracks) {
+            const gap = Math.min(38, Math.floor(192 / Math.max(1, tracks.length)));
+            const bh = Math.max(8, Math.min(19, gap - 5));
+            tracks.forEach((tr, r) => {
+              const y = 70 + r * gap;
+              const fullW = Math.max(24, tr.span_frac * 465);
+              rows += dg(plotId, "lbl_" + r, 120, y + bh * 0.78, `<text text-anchor="end" font-family="Arial" font-size="${bh < 12 ? 9.5 : 11}" font-weight="bold" fill="#0f172a">${txt(pk("bc_" + r), tr.label)}</text>`, pk("bc_" + r));
+              rows += `<rect x="130" y="${y}" width="${fullW.toFixed(1)}" height="${bh}" fill="#f1f5f9" stroke="#334155"/>`;
+              tr.segments.forEach(s => {
+                const sx = 130 + s.u0 * 465;
+                const sw = Math.max(1.2, (s.u1 - s.u0) * 465);
+                const col = s.ch === "SAT" ? ((s.cls && s.cls.endsWith("002")) ? pal.sat2 : pal.sat) : pal.rep;
+                rows += `<rect x="${sx.toFixed(1)}" y="${y}" width="${sw.toFixed(1)}" height="${bh}" fill="${col}"/>`;
+              });
+              rows += `<rect x="130" y="${y}" width="${fullW.toFixed(1)}" height="${bh}" fill="none" stroke="#334155" stroke-width="0.9"/>`;
+              rows += `<text x="${(136 + fullW).toFixed(1)}" y="${(y + bh * 0.78).toFixed(1)}" font-family="Arial" font-size="9.5" fill="#475569">${tr.core_mb} Mb</text>`;
+            });
+          } else {
+            ["Chr1", "Chr2", "Chr3", "Chr4", "Chr5"].forEach((a, r) => {
+              const y = 70 + r * 38;
+              const len = [420, 295, 360, 455, 340][r];
+              rows += dg(plotId, "lbl_" + r, 120, y + 14, `<text text-anchor="end" font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt(pk("bc_" + r), a)}</text>`, pk("bc_" + r));
+              rows += `<rect x="130" y="${y}" width="${len}" height="19" fill="#f1f5f9" stroke="#334155"/>`;
+              for (let k = 130; k < 130 + len - 8; k += 9) {
+                const c = (k % 36 === 0) ? pal.rep : (k < 290 ? pal.sat : pal.sat2);
+                rows += `<rect x="${k}" y="${y}" width="8" height="19" fill="${c}"/>`;
+              }
+            });
+          }
+          m = `
+            ${rows}
+            <line x1="130" y1="268" x2="595" y2="268" stroke="#334155"/>
+            <text x="130" y="284" font-family="Arial" font-size="10.5" fill="#334155">0.00 Mb</text>
+            <text x="362" y="284" text-anchor="middle" font-family="Arial" font-size="10.5" fill="#334155">${(maxLabelMb * 0.5).toFixed(2)} Mb</text>
+            <text x="595" y="284" text-anchor="end" font-family="Arial" font-size="10.5" fill="#334155">${maxLabelMb.toFixed(2)} Mb</text>
+            ${dg(plotId, "title", 58, 25, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt(pk("t"), "Non-Overlapping Physical Repeat Barcodes (0-bp Overlap)")}</text>`, pk("t"))}
+            ${dg(plotId, "legend", 385, 48, `
+              <rect class="autofit-rect" x="0" y="-12" width="240" height="24" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>
+              <rect x="6" y="-5" width="10" height="10" fill="${pal.sat}"/><text x="20" y="4" font-family="Arial" font-size="10.5" fill="#1e293b">SAT I</text>
+              <rect x="64" y="-5" width="10" height="10" fill="${pal.sat2}"/><text x="78" y="4" font-family="Arial" font-size="10.5" fill="#1e293b">SAT II</text>
+              <rect x="126" y="-5" width="10" height="10" fill="${pal.rep}"/><text x="140" y="4" font-family="Arial" font-size="10.5" fill="#1e293b">Nested REP</text>
+            `, "", true)}
+            ${dg(plotId, "xlab", 275, 304, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt(pk("x"), "Physical core coordinate (Mb)")}</text>`, pk("x"))}
+          `;
         }
-        m = `
-          ${rows}
-          <line x1="134" y1="268" x2="625" y2="268" stroke="#334155"/>
-          <text x="134" y="284" font-family="Arial" font-size="10.5" fill="#334155">0.0 Mb</text>
-          <text x="368" y="284" font-family="Arial" font-size="10.5" fill="#334155">${(maxLabelMb * 0.5).toFixed(2)} Mb</text>
-          <text x="585" y="284" font-family="Arial" font-size="10.5" fill="#334155">${maxLabelMb.toFixed(2)} Mb</text>
-          ${dg(plotId, "title", 62, 25, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_bc", "Non-Overlapping Physical Repeat Barcodes (0-bp Overlap)")}</text>`, "t_bc")}
-          ${dg(plotId, "legend", 385, 48, `
-            <rect class="autofit-rect" x="0" y="-12" width="240" height="24" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>
-            <rect x="6" y="-5" width="10" height="10" fill="${pal.sat}"/><text x="20" y="4" font-family="Arial" font-size="10.5" fill="#1e293b">SAT I</text>
-            <rect x="64" y="-5" width="10" height="10" fill="${pal.sat2}"/><text x="78" y="4" font-family="Arial" font-size="10.5" fill="#1e293b">SAT II</text>
-            <rect x="126" y="-5" width="10" height="10" fill="${pal.rep}"/><text x="140" y="4" font-family="Arial" font-size="10.5" fill="#1e293b">Nested REP</text>
-          `, "", true)}
-          ${dg(plotId, "xlab", 295, 304, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt("x_bc", "Physical core coordinate (Mb)")}</text>`, "x_bc")}
-        `;
       } else if (plotId === "div_hist") {
-        const dh = liveData?.div_hist;
+        const dhList = liveData?.div_hist_list;
+        const dh = (dhList && dhList.length)
+          ? dhList[Math.min(selectedLocusIdx.div_hist || 0, dhList.length - 1)]
+          : liveData?.div_hist;
         const unit = dh?.unit || "Mb";
+        const subLbl = (dh && dh.chrom && dh.chrom !== "ALL") ? ` — ${dh.chrom}` : "";
         let bars = "";
+        let maxTot = 2.4;
         if (dh && dh.sat_bins) {
           const totals = dh.sat_bins.map((s, i) => s + dh.rep_bins[i]);
-          const maxTot = Math.max(...totals, 1e-6);
+          maxTot = Math.max(...totals, 1e-4);
           dh.sat_bins.forEach((s, i) => {
             const x = 84 + i * 37;
             const hs = (s / maxTot) * 165;
@@ -1555,9 +1819,9 @@
         } else {
           [20, 96, 138, 88, 56, 44, 36, 30, 24, 18, 15, 11, 8, 6].forEach((h, i) => {
             const x = 84 + i * 37;
-            const h1 = h * 0.62, h2 = h * 0.38;
-            bars += `<rect x="${x}" y="${252 - h1}" width="29" height="${h1}" fill="${pal.rep}"/>`;
-            bars += `<rect x="${x}" y="${252 - h1 - h2}" width="29" height="${h2}" fill="${pal.rep2}"/>`;
+            const h1 = h * 0.72, h2 = h * 0.28;
+            bars += `<rect x="${x}" y="${252 - h1}" width="29" height="${h1}" fill="${pal.sat}"/>`;
+            bars += `<rect x="${x}" y="${252 - h1 - h2}" width="29" height="${h2}" fill="${pal.rep}"/>`;
           });
         }
         m = `
@@ -1566,70 +1830,95 @@
           <line x1="195" y1="56" x2="195" y2="252" stroke="#0f172a" stroke-dasharray="4,3" stroke-width="1.4"/>
           <line x1="84" y1="252" x2="615" y2="252" stroke="#334155" stroke-width="1.3"/>
           <line x1="84" y1="56" x2="84" y2="252" stroke="#334155" stroke-width="1.3"/>
+          <text x="78" y="254" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">0</text>
+          <text x="78" y="170" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">${(maxTot * 0.5).toFixed(unit === "kb" ? 0 : 2)}</text>
+          <text x="78" y="88" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">${maxTot.toFixed(unit === "kb" ? 0 : 2)}</text>
           <text x="84" y="270" font-family="Arial" font-size="11" fill="#334155">0.00</text>
-          <text x="183" y="270" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">0.03</text>
-          <text x="568" y="270" font-family="Arial" font-size="11" fill="#334155">0.13+</text>
-          ${dg(plotId, "title", 84, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_dh", "Unnormalized Physical Divergence Spectrum (" + unit + ")")}</text>`, "t_dh")}
-          ${dg(plotId, "ylab", 32, 204, `<text transform="rotate(-90)" font-family="Arial" font-size="11.5" fill="#1e293b">${txt("y_dh", "Physical sequence mass (" + unit + ")")}</text>`, "y_dh")}
-          ${dg(plotId, "burst", 242, 88, `
+          <text x="195" y="270" text-anchor="middle" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">0.03</text>
+          <text x="588" y="270" text-anchor="end" font-family="Arial" font-size="11" fill="#334155">0.13+</text>
+          ${dg(plotId, "title", 84, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt(pk("t"), "Unnormalized Physical Divergence Spectrum (" + unit + ")" + subLbl)}</text>`, pk("t"))}
+          ${dg(plotId, "ylab", 30, 204, `<text transform="rotate(-90)" font-family="Arial" font-size="11.5" fill="#1e293b">${txt(pk("y"), "Physical sequence mass (" + unit + ")")}</text>`, pk("y"))}
+          ${dg(plotId, "burst", 225, 86, `
             <rect class="autofit-rect" x="0" y="-14" width="204" height="40" rx="4" fill="#ffffff" stroke="${pal.rep}" stroke-width="1.2"/>
-            <text x="6" y="2" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("c_dh", "Young burst zone (dJC ≤ 0.03)")}</text>
-            <text x="6" y="19" font-family="Arial" font-size="10.5" fill="${pal.rep}">${dh ? dh.young_pct + "% of total repeat mass" : "Recent amplification peak"}</text>
-          `, "c_dh", true)}
-          ${dg(plotId, "xlab", 252, 298, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt("x_dh", "Jukes–Cantor sequence divergence (dJC)")}</text>`, "x_dh")}
+            <text x="6" y="2" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt(pk("c"), "Young burst zone (dJC ≤ 0.03)")}</text>
+            <text x="6" y="19" font-family="Arial" font-size="10.5" fill="${pal.rep}">${dh ? dh.young_pct + "% of repeat mass" : "Recent amplification peak"}</text>
+          `, pk("c"), true)}
+          ${dg(plotId, "legend", 482, 64, `
+            <rect class="autofit-rect" x="0" y="0" width="126" height="42" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>
+            <rect x="8" y="8" width="11" height="10" fill="${pal.sat}"/><text x="24" y="17" font-family="Arial" font-size="10.5" fill="#1e293b">Satellite (SAT)</text>
+            <rect x="8" y="24" width="11" height="10" fill="${pal.rep}"/><text x="24" y="33" font-family="Arial" font-size="10.5" fill="#1e293b">Retro-TE (REP)</text>
+          `, "", true)}
+          ${dg(plotId, "xlab", 252, 298, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt(pk("x"), "Jukes–Cantor sequence divergence (dJC)")}</text>`, pk("x"))}
         `;
       } else if (plotId === "onion_2d") {
-        const on = liveData?.onion_2d;
-        let satPath = "M 98 98 Q 352 234 606 102";
-        let repPath = "M 98 168 Q 352 246 606 160";
+        const onList = liveData?.onion_2d_list;
+        const on = (onList && onList.length)
+          ? onList[Math.min(selectedLocusIdx.onion_2d || 0, onList.length - 1)]
+          : liveData?.onion_2d;
+        const subLbl = (on && on.chrom && on.chrom !== "ALL") ? ` — ${on.chrom}` : "";
+        let satPath = "", repPath = "";
+        let maxV = 0.08;
         if (on && on.sat_grad) {
-          const vals = [...on.sat_grad, ...on.rep_grad].filter(v => v !== null);
-          const maxV = Math.max(...vals, 0.08);
+          const vals = [...on.sat_grad, ...on.rep_grad].filter(v => v !== null && v !== undefined);
+          maxV = Math.max(...vals, 0.06);
           const buildLine = arr => {
             let d = "";
             arr.forEach((v, i) => {
-              if (v === null) return;
+              if (v === null || v === undefined) return;
               const x = 92 + (i / 19) * 516;
-              const y = 244 - (v / maxV) * 165;
+              const y = 246 - (v / maxV) * 172;
               d += `${d ? "L" : "M"} ${x.toFixed(1)} ${y.toFixed(1)} `;
             });
             return d;
           };
-          satPath = buildLine(on.sat_grad) || satPath;
-          repPath = buildLine(on.rep_grad) || repPath;
+          satPath = buildLine(on.sat_grad);
+          repPath = buildLine(on.rep_grad);
+        } else {
+          satPath = "M 98 98 Q 352 234 606 102";
+          repPath = "M 98 168 Q 352 246 606 160";
         }
         m = `
           <rect x="285" y="56" width="136" height="194" fill="#f1f5f9"/>
           <line x1="84" y1="250" x2="620" y2="250" stroke="#334155" stroke-width="1.3"/>
           <line x1="84" y1="56" x2="84" y2="250" stroke="#334155" stroke-width="1.3"/>
-          <path d="${satPath}" fill="none" stroke="${pal.sat}" stroke-width="2.7"/>
-          <path d="${repPath}" fill="none" stroke="${pal.rep}" stroke-dasharray="6,3" stroke-width="2.4"/>
+          <text x="78" y="252" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">0.00</text>
+          <text x="78" y="164" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">${(maxV * 0.5).toFixed(2)}</text>
+          <text x="78" y="76" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">${maxV.toFixed(2)}</text>
+          ${satPath ? `<path d="${satPath}" fill="none" stroke="${pal.sat}" stroke-width="2.7"/>` : ""}
+          ${repPath ? `<path d="${repPath}" fill="none" stroke="${pal.rep}" stroke-dasharray="6,3" stroke-width="2.4"/>` : ""}
           <text x="84" y="270" font-family="Arial" font-size="11" fill="#334155">-50% (Left Flank)</text>
-          <text x="322" y="270" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">0% (Center)</text>
-          <text x="530" y="270" font-family="Arial" font-size="11" fill="#334155">+50% (Right Flank)</text>
-          ${dg(plotId, "title", 84, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_on", "Center-to-Edge Spatial Divergence Gradient (SAT vs. REP)")}</text>`, "t_on")}
-          ${dg(plotId, "ylab", 32, 200, `<text transform="rotate(-90)" font-family="Arial" font-size="11.5" fill="#1e293b">${txt("y_on", "Mean divergence (dJC)")}</text>`, "y_on")}
+          <text x="352" y="270" text-anchor="middle" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">0% (Center)</text>
+          <text x="620" y="270" text-anchor="end" font-family="Arial" font-size="11" fill="#334155">+50% (Right Flank)</text>
+          ${dg(plotId, "title", 84, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt(pk("t"), "Center-to-Edge Spatial Divergence Gradient (SAT vs. REP)" + subLbl)}</text>`, pk("t"))}
+          ${dg(plotId, "ylab", 30, 200, `<text transform="rotate(-90)" font-family="Arial" font-size="11.5" fill="#1e293b">${txt(pk("y"), "Mean divergence (dJC)")}</text>`, pk("y"))}
           ${dg(plotId, "legend", 412, 66, `
             <rect class="autofit-rect" x="0" y="0" width="202" height="46" rx="4" fill="#ffffff" stroke="#cbd5e1"/>
             <line x1="8" y1="15" x2="26" y2="15" stroke="${pal.sat}" stroke-width="2.6"/><text x="32" y="19" font-family="Arial" font-size="10.5" fill="#1e293b">SAT channel profile</text>
             <line x1="8" y1="32" x2="26" y2="32" stroke="${pal.rep}" stroke-dasharray="5,2" stroke-width="2.5"/><text x="32" y="36" font-family="Arial" font-size="10.5" fill="#1e293b">REP channel profile</text>
           `, "", true)}
-          ${dg(plotId, "xlab", 256, 298, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt("x_on", "Normalized centromere position (%)")}</text>`, "x_on")}
+          ${dg(plotId, "xlab", 256, 298, `<text font-family="Arial" font-size="12" fill="#1e293b">${txt(pk("x"), "Normalized centromere position (%)")}</text>`, pk("x"))}
         `;
       } else if (plotId === "synteny_pan") {
-        // Non-overlapping lanes: Tree x=18..54 | Left-aligned Labels x=64..174 | Tracks x>=186
-        const sy = liveData?.synteny;
+        // Exclusive to Cross-Species / Pangenome mode
+        const syGroups = liveData?.synteny_groups;
+        const sy = (syGroups && syGroups.length)
+          ? syGroups[Math.min(selectedLocusIdx.synteny_pan || 0, syGroups.length - 1)]
+          : liveData?.synteny;
+        const subLbl = (sy && sy.chrom) ? ` — ${sy.chrom}` : "";
+        const maxSyMb = sy?.max_core_mb || liveData?.max_core_mb || 1.0;
+
         if (sy && sy.tracks && sy.tracks.length >= 2) {
           const nT = sy.tracks.length;
-          const gap = Math.min(68, Math.floor(180 / Math.max(1, nT - 1)));
+          const gap = Math.min(68, Math.floor(184 / Math.max(1, nT - 1)));
           let treeSvg = "", ribSvg = "", trkSvg = "";
           const ys = sy.tracks.map((_, i) => 76 + i * gap);
           for (let i = 0; i < ys.length - 1; i++) {
-            treeSvg += `<polyline points="54,${ys[i] + 9} ${32 - i * 6},${ys[i] + 9} ${32 - i * 6},${ys[i + 1] + 9} 54,${ys[i + 1] + 9}" fill="none" stroke="#334155" stroke-width="1.5"/>`;
+            const xBr = Math.max(16, 36 - i * 4);
+            treeSvg += `<polyline points="54,${ys[i] + 9} ${xBr},${ys[i] + 9} ${xBr},${ys[i + 1] + 9} 54,${ys[i + 1] + 9}" fill="none" stroke="#334155" stroke-width="1.5"/>`;
           }
           ys.forEach(y => { treeSvg += `<circle cx="54" cy="${y + 9}" r="2.5" fill="#334155"/>`; });
 
-          sy.ribbons.forEach(rb => {
+          (sy.ribbons || []).forEach(rb => {
             if (rb.row_b >= ys.length) return;
             const yA = ys[rb.row_a] + 18, yB = ys[rb.row_b];
             const wA = sy.tracks[rb.row_a].span_frac * 455;
@@ -1643,10 +1932,10 @@
 
           sy.tracks.forEach((tr, i) => {
             const y = ys[i];
-            const w = Math.max(45, tr.span_frac * 455);
-            trkSvg += dg(plotId, "s_" + i, 64, y + 13, `<text text-anchor="start" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("sp_" + i, tr.label)}</text>`, "sp_" + i);
+            const w = Math.max(40, tr.span_frac * 455);
+            trkSvg += dg(plotId, "s_" + i, 64, y + 13, `<text text-anchor="start" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt(pk("sp_" + i), tr.label)}</text>`, pk("sp_" + i));
             trkSvg += `<rect x="186" y="${y}" width="${w.toFixed(1)}" height="18" fill="${pal.sat}" opacity="0.88" stroke="#0f172a"/>`;
-            tr.segments.filter(s => s.ch === "REP").forEach(s => {
+            (tr.segments || []).filter(s => s.ch === "REP").forEach(s => {
               const rx = 186 + s.u0 * 455;
               const rw = Math.max(2, (s.u1 - s.u0) * 455);
               trkSvg += `<rect x="${rx.toFixed(1)}" y="${y}" width="${rw.toFixed(1)}" height="18" fill="${pal.rep}"/>`;
@@ -1658,9 +1947,9 @@
             ${ribSvg}
             ${trkSvg}
             <line x1="186" y1="286" x2="646" y2="286" stroke="#334155"/>
-            <text x="186" y="302" font-family="Arial" font-size="10.5" fill="#334155">0.0 Mb</text>
-            <text x="602" y="302" font-family="Arial" font-size="10.5" fill="#334155">${(liveData.max_core_mb || 1.0).toFixed(2)} Mb</text>
-            ${dg(plotId, "title", 54, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_sy", "Pan-Centromere Synteny & Structural Rearrangement Map")}</text>`, "t_sy")}
+            <text x="186" y="302" font-family="Arial" font-size="10.5" fill="#334155">0.00 Mb</text>
+            <text x="646" y="302" text-anchor="end" font-family="Arial" font-size="10.5" fill="#334155">${maxSyMb.toFixed(2)} Mb</text>
+            ${dg(plotId, "title", 54, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt(pk("t"), "Pan-Centromere Synteny & Structural Rearrangement Map" + subLbl)}</text>`, pk("t"))}
           `;
         } else {
           m = `
@@ -1672,26 +1961,31 @@
             <polygon points="472,92 596,92 616,144 490,144" fill="${pal.sat2}" opacity="0.28"/>
             <polygon points="186,164 328,164 318,216 186,216" fill="${pal.sat2}" opacity="0.28"/>
             <polygon points="490,164 616,164 648,216 516,216" fill="${pal.sat2}" opacity="0.28"/>
-            ${dg(plotId, "s1", 64, 86, `<text text-anchor="start" font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt("sp_1", "Zavitan (wild)")}</text>`, "sp_1")}
+            ${dg(plotId, "s1", 64, 86, `<text text-anchor="start" font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt(pk("sp_1"), "Zavitan (wild)")}</text>`, pk("sp_1"))}
             <rect x="192" y="72" width="404" height="20" fill="${pal.sat}" opacity="0.88" stroke="#0f172a"/>
-            ${dg(plotId, "s2", 64, 158, `<text text-anchor="start" font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt("sp_2", "Kronos (durum)")}</text>`, "sp_2")}
+            ${dg(plotId, "s2", 64, 158, `<text text-anchor="start" font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt(pk("sp_2"), "Kronos (durum)")}</text>`, pk("sp_2"))}
             <rect x="186" y="144" width="430" height="20" fill="${pal.sat2}" opacity="0.88" stroke="#0f172a"/>
-            ${dg(plotId, "s3", 64, 230, `<text text-anchor="start" font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt("sp_3", "Svevo (v2)")}</text>`, "sp_3")}
+            ${dg(plotId, "s3", 64, 230, `<text text-anchor="start" font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt(pk("sp_3"), "Svevo (v2)")}</text>`, pk("sp_3"))}
             <rect x="186" y="216" width="462" height="20" fill="${pal.sat}" opacity="0.88" stroke="#0f172a"/>
             <rect x="372" y="216" width="98" height="20" fill="${pal.rep}"/>
             <line x1="186" y1="286" x2="648" y2="286" stroke="#334155"/>
             <text x="186" y="302" font-family="Arial" font-size="10.5" fill="#334155">0.0 Mb</text>
-            <text x="608" y="302" font-family="Arial" font-size="10.5" fill="#334155">10.0 Mb</text>
-            ${dg(plotId, "title", 54, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_sy", "Pan-Centromere Synteny, Inversion & Insertion Map")}</text>`, "t_sy")}
+            <text x="648" y="302" text-anchor="end" font-family="Arial" font-size="10.5" fill="#334155">10.0 Mb</text>
+            ${dg(plotId, "title", 54, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt(pk("t"), "Pan-Centromere Synteny, Inversion & Insertion Map")}</text>`, pk("t"))}
             ${dg(plotId, "inv", 392, 122, `
               <rect class="autofit-rect" x="-60" y="-13" width="128" height="22" rx="3" fill="#ffffff" stroke="${pal.rep}" stroke-width="1.2"/>
-              <text x="0" y="1" text-anchor="middle" font-family="Arial" font-size="10.5" font-weight="bold" fill="${pal.rep}">${txt("inv_sy", "Pericentric Inversion")}</text>
-            `, "inv_sy", true)}
+              <text x="0" y="1" text-anchor="middle" font-family="Arial" font-size="10.5" font-weight="bold" fill="${pal.rep}">${txt(pk("inv"), "Pericentric Inversion")}</text>
+            `, pk("inv"), true)}
           `;
         }
       } else {
-        const tv = liveData?.turnover;
+        // Figure 8: Bidirectional Repeat Turnover Flux & Pairwise Distance Concordance (Cross-Species ONLY)
+        const tvGroups = liveData?.turnover_groups;
+        const tv = (tvGroups && tvGroups.length)
+          ? tvGroups[Math.min(selectedLocusIdx.turnover_mantel || 0, tvGroups.length - 1)]
+          : liveData?.turnover;
         const unit = tv?.unit || "Mb";
+        const subLbl = (tv && tv.chrom && tv.chrom !== "ALL") ? ` — ${tv.chrom}` : "";
         let fbars = "", pts = "";
         const rows = (tv && tv.rows && tv.rows.length) ? tv.rows : [
           { label: "Zavitan", lost: 0.2, gained: 4.9 },
@@ -1700,15 +1994,16 @@
           { label: "Svevo", lost: 0.9, gained: 1.8 },
           { label: "NU01954", lost: 5.2, gained: 0.4 }
         ];
-        const maxFlux = Math.max(...rows.flatMap(r => [r.lost, r.gained]), 0.01);
-        const gap = Math.min(34, Math.floor(175 / Math.max(1, rows.length)));
+        const maxFlux = Math.max(...rows.flatMap(r => [r.lost || 0, r.gained || 0]), 0.01);
+        const gap = Math.min(34, Math.floor(172 / Math.max(1, rows.length)));
+        const bh = Math.max(9, Math.min(18, gap - 4));
         rows.forEach((f, i) => {
           const y = 76 + i * gap;
-          const lw = (f.lost / maxFlux) * 95;
-          const gw = (f.gained / maxFlux) * 95;
-          fbars += dg(plotId, "flbl_" + i, 96, y + 13, `<text text-anchor="end" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("fl_" + i, f.label)}</text>`, "fl_" + i);
-          fbars += `<rect x="${(218 - lw).toFixed(1)}" y="${y}" width="${lw.toFixed(1)}" height="18" fill="${pal.accent}"/>`;
-          fbars += `<rect x="218" y="${y}" width="${gw.toFixed(1)}" height="18" fill="${pal.rep}"/>`;
+          const lw = Math.max(f.lost > 0 ? 2.5 : 0, ((f.lost || 0) / maxFlux) * 96);
+          const gw = Math.max(f.gained > 0 ? 2.5 : 0, ((f.gained || 0) / maxFlux) * 96);
+          fbars += dg(plotId, "flbl_" + i, 102, y + bh * 0.75, `<text text-anchor="end" font-family="Arial" font-size="${bh < 12 ? 9.5 : 11}" font-weight="bold" fill="#0f172a">${txt(pk("fl_" + i), f.label)}</text>`, pk("fl_" + i));
+          fbars += `<rect x="${(218 - lw).toFixed(1)}" y="${y}" width="${lw.toFixed(1)}" height="${bh}" fill="${pal.accent}"/>`;
+          fbars += `<rect x="218" y="${y}" width="${gw.toFixed(1)}" height="${bh}" fill="${pal.rep}"/>`;
         });
         if (tv && tv.pair_dots && tv.pair_dots.length) {
           const mx = Math.max(...tv.pair_dots.map(d => d.x), 1e-6);
@@ -1726,21 +2021,28 @@
           }
         }
         const rTxt = (tv && tv.corr_r !== null && tv.corr_r !== undefined) ? `Concordance r = ${tv.corr_r}` : "Mantel r = 0.79";
+        const maxLbl = maxFlux.toFixed(unit === "kb" ? 0 : 2);
         m = `
+          <rect x="122" y="50" width="10" height="9" fill="${pal.accent}"/><text x="136" y="58" font-family="Arial" font-size="9.5" fill="#334155">Lost (−${unit})</text>
+          <rect x="224" y="50" width="10" height="9" fill="${pal.rep}"/><text x="238" y="58" font-family="Arial" font-size="9.5" fill="#334155">Gained (+${unit})</text>
           ${fbars}
-          <line x1="218" y1="64" x2="218" y2="250" stroke="#0f172a" stroke-width="1.3"/>
-          <line x1="112" y1="250" x2="328" y2="250" stroke="#334155"/>
+          <line x1="218" y1="68" x2="218" y2="250" stroke="#0f172a" stroke-width="1.3"/>
+          <line x1="116" y1="250" x2="320" y2="250" stroke="#334155"/>
+          <text x="120" y="265" font-family="Arial" font-size="10" fill="#475569">−${maxLbl}</text>
+          <text x="218" y="265" text-anchor="middle" font-family="Arial" font-size="10" font-weight="bold" fill="#0f172a">0</text>
+          <text x="316" y="265" text-anchor="end" font-family="Arial" font-size="10" fill="#475569">+${maxLbl}</text>
+
           <line x1="392" y1="250" x2="646" y2="250" stroke="#334155"/>
-          <line x1="392" y1="64" x2="392" y2="250" stroke="#334155"/>
+          <line x1="392" y1="68" x2="392" y2="250" stroke="#334155"/>
           <line x1="402" y1="236" x2="628" y2="78" stroke="#0f172a" stroke-dasharray="5,3" stroke-width="1.5"/>
           ${pts}
-          ${dg(plotId, "title", 54, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt("t_tm", "Bidirectional Repeat Flux (" + unit + ") & Pairwise Distance Concordance")}</text>`, "t_tm")}
+          ${dg(plotId, "title", 54, 30, `<text font-family="Arial" font-size="14" font-weight="bold" fill="#0f172a">${txt(pk("t"), "Bidirectional Repeat Flux (" + unit + ") & Pairwise Distance Concordance" + subLbl)}</text>`, pk("t"))}
           ${dg(plotId, "mantel", 408, 84, `
             <rect class="autofit-rect" x="0" y="-14" width="158" height="28" rx="4" fill="#ffffff" stroke="${pal.sat}" stroke-width="1.2"/>
-            <text x="6" y="4" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("m_tm", rTxt)}</text>
-          `, "m_tm", true)}
-          ${dg(plotId, "xlab1", 128, 290, `<text font-family="Arial" font-size="11.5" fill="#1e293b">${txt("x1_tm", "Lost (−" + unit + ") vs. Gained (+" + unit + ")")}</text>`, "x1_tm")}
-          ${dg(plotId, "xlab2", 435, 290, `<text font-family="Arial" font-size="11.5" fill="#1e293b">${txt("x2_tm", "Pairwise comparison distance")}</text>`, "x2_tm")}
+            <text x="6" y="4" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt(pk("m"), rTxt)}</text>
+          `, pk("m"), true)}
+          ${dg(plotId, "xlab1", 126, 294, `<text font-family="Arial" font-size="11.5" fill="#1e293b">${txt(pk("x1"), "Lost (−" + unit + ") vs. Gained (+" + unit + ")")}</text>`, pk("x1"))}
+          ${dg(plotId, "xlab2", 435, 294, `<text font-family="Arial" font-size="11.5" fill="#1e293b">${txt(pk("x2"), "Pairwise comparison distance")}</text>`, pk("x2"))}
         `;
       }
 
@@ -1834,8 +2136,11 @@
       if (!svgEl) return;
       const clone = svgEl.cloneNode(true);
       clone.querySelectorAll(".svg-draggable").forEach(el => el.removeAttribute("class"));
+      const vbParts = (svgEl.getAttribute("viewBox") || "0 0 700 320").trim().split(/\s+/).map(Number);
+      const vbW = vbParts[2] || 700;
+      const vbH = vbParts[3] || 320;
       clone.setAttribute("width", "1400");
-      clone.setAttribute("height", "640");
+      clone.setAttribute("height", String(Math.round((1400 * vbH) / vbW)));
       const svgMarkup = '<?xml version="1.0" encoding="UTF-8"?>\n' + clone.outerHTML;
       const filename = `CentAtom_${plotId}_Arial.${fmt}`;
 
