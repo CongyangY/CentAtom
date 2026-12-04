@@ -587,20 +587,20 @@ def build_studio_payload(outdir: Path) -> dict:
         except OSError:
             pass
 
-    # 2. Figure 1: Dual-Signal Whole-Chromosome Scan (first representative locus)
-    dual_scan = None
-    if refine_rows:
-        r0 = refine_rows[0]
+    # 2. Figure 1: Dual-Signal Whole-Chromosome Scan (all loci for chromosome switcher)
+    coarse_by_key = defaultdict(list)
+    if (refine_dir / "coarse_window_profiles.tsv.gz").is_file():
+        for p in read_tsv(refine_dir / "coarse_window_profiles.tsv.gz"):
+            coarse_by_key[(p["sample"], p["chrom"])].append(p)
+    fine_by_key = defaultdict(list)
+    if (refine_dir / "window_profiles.tsv.gz").is_file():
+        for p in read_tsv(refine_dir / "window_profiles.tsv.gz"):
+            fine_by_key[(p["sample"], p["chrom"])].append(p)
+
+    dual_scan_list = []
+    for r0 in refine_rows[:24]:
         target_key = (r0["sample"], r0["chrom"])
-        prof_file = refine_dir / "coarse_window_profiles.tsv.gz"
-        prof_rows = []
-        if prof_file.is_file():
-            prof_rows = [p for p in read_tsv(prof_file) if (p["sample"], p["chrom"]) == target_key]
-        if not prof_rows and (refine_dir / "window_profiles.tsv.gz").is_file():
-            prof_rows = [
-                p for p in read_tsv(refine_dir / "window_profiles.tsv.gz")
-                if (p["sample"], p["chrom"]) == target_key
-            ]
+        prof_rows = coarse_by_key.get(target_key) or fine_by_key.get(target_key) or []
         if prof_rows:
             step = max(1, len(prof_rows) // 100)
             sampled = prof_rows[::step][:110]
@@ -612,7 +612,9 @@ def build_studio_payload(outdir: Path) -> dict:
             ]
             max_r = max(max(raw_red, default=1.0), 1e-6)
             max_a = max(max(act, default=1.0), 1e-6)
-            dual_scan = {
+            dual_scan_list.append({
+                "key": f"{r0['sample']}/{r0['chrom']}",
+                "chrom": r0["chrom"],
                 "locus": f"{r0['sample']} {r0['chrom']}",
                 "chrom_mb": round(_safe_float(r0["end0"]) / 1e6, 2),
                 "core_start_mb": round(_safe_float(r0["refined_start0"]) / 1e6, 3),
@@ -622,7 +624,8 @@ def build_studio_payload(outdir: Path) -> dict:
                 "xs_mb": [round(v, 4) for v in xs],
                 "redundancy_norm": [round(max(0.0, v) / max_r, 4) for v in raw_red],
                 "signal_norm": [round(max(0.0, v) / max_a, 4) for v in act],
-            }
+            })
+    dual_scan = dual_scan_list[0] if dual_scan_list else None
 
     # 3. Read per-core atoms for Figures 2, 4, 5, 6, 7
     per_core_atoms = {}
@@ -652,13 +655,13 @@ def build_studio_payload(outdir: Path) -> dict:
         dom_period = int(lib_stats["sat_periods_bp"][0])
         dimer_period = dom_period * 2
 
-    # Figure 4: Non-overlapping physical barcodes (up to 6 tracks)
+    # Figure 4: Non-overlapping physical barcodes (up to 16 tracks)
     barcode_tracks = []
     max_core_bp = max(
         (_safe_int(r["end0"]) - _safe_int(r["start0"]) for r in atom_summary),
         default=1,
     )
-    for row in atom_summary[:6]:
+    for row in atom_summary[:16]:
         key = (row["sample"], row["chrom"])
         c0 = _safe_int(row["start0"])
         c1 = _safe_int(row["end0"])
@@ -682,15 +685,20 @@ def build_studio_payload(outdir: Path) -> dict:
             "segments": segs[:180],
         })
 
-    # Figure 2: Single-Locus Portrait (first core)
-    locus_portrait = None
-    if atom_summary:
-        r0 = atom_summary[0]
+    # Figure 2: Single-Locus Portrait (all cores for chromosome switcher)
+    locus_portrait_list = []
+    for idx_r, r0 in enumerate(atom_summary[:24]):
         k0 = (r0["sample"], r0["chrom"])
         c0, c1 = _safe_int(r0["start0"]), _safe_int(r0["end0"])
         span = max(1, c1 - c0)
         nb = 20
         bin_djc = []
+        local_segs = []
+        for a in per_core_atoms.get(k0, []):
+            u0 = max(0.0, (a["start0"] - c0) / span)
+            u1 = min(1.0, (a["end0"] - c0) / span)
+            if u1 > u0:
+                local_segs.append({"u0": round(u0, 4), "u1": round(u1, 4), "ch": a["channel"]})
         for b in range(nb):
             b0 = c0 + (b / nb) * span
             b1 = c0 + ((b + 1) / nb) * span
@@ -701,13 +709,16 @@ def build_studio_payload(outdir: Path) -> dict:
                     w_sum += ov
                     d_sum += ov * a["div_jc"]
             bin_djc.append(round(d_sum / w_sum, 4) if w_sum > 0 else 0.04)
-        locus_portrait = {
+        locus_portrait_list.append({
+            "key": f"{r0['sample']}/{r0['chrom']}",
+            "chrom": r0["chrom"],
             "label": f"{r0['sample']} {r0['chrom']}",
             "start_mb": round(c0 / 1e6, 3),
             "end_mb": round(c1 / 1e6, 3),
             "bin_djc": bin_djc,
-            "segments": barcode_tracks[0]["segments"] if barcode_tracks else [],
-        }
+            "segments": local_segs[:180],
+        })
+    locus_portrait = locus_portrait_list[0] if locus_portrait_list else None
 
     # Figure 5: Unnormalized Physical Divergence Spectrum
     total_bp = sum(a["bp"] for a in all_atoms)
@@ -794,7 +805,9 @@ def build_studio_payload(outdir: Path) -> dict:
         "max_core_mb": round(max_core_bp / 1e6, 3),
         "table_rows": table_rows,
         "dual_scan": dual_scan,
+        "dual_scan_list": dual_scan_list,
         "locus_portrait": locus_portrait,
+        "locus_portrait_list": locus_portrait_list,
         "spacing": {
             "lags": lags,
             "density": spec_density,

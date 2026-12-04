@@ -144,3 +144,56 @@ def test_gui_http_server_loopback_when_permitted(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
+    """Re-running a new genome (with ChrM/ChrC) in the SAME outdir must purge stale atoms and skip organelles."""
+    repo_root = Path(__file__).resolve().parent.parent
+    qdata = repo_root / "examples" / "quickstart" / "data"
+    fastas = sorted(str(p) for p in qdata.glob("*.fa.gz"))
+    shared_out = tmp_path / "Run_01"
+    state = _GuiState(tmp_path)
+
+    # Run #1: accA_Chr1 into Run_01
+    state.start_job({
+        "mode": "single",
+        "threads": 2,
+        "fasta": fastas[0],
+        "outdir": str(shared_out),
+    })
+    deadline = time.time() + 60.0
+    while time.time() < deadline and state.snapshot()["running"]:
+        time.sleep(0.15)
+    assert state.snapshot()["error"] == ""
+    assert state.snapshot()["overall_pct"] == 100
+
+    # Build a synthetic multi-record FASTA with Chr1, Chr2 + ChrM + ChrC
+    from centatom.io_utils import read_fasta, write_fasta
+
+    _, seq_a = next(read_fasta(fastas[0]))
+    _, seq_b = next(read_fasta(fastas[1]))
+    col_like = tmp_path / "Col-CEN_v1.2.fasta"
+    write_fasta([
+        ("Chr1", seq_a),
+        ("Chr2", seq_b),
+        ("ChrM", b"ACGT" * 5000),
+        ("ChrC", b"TGCA" * 5000),
+    ], col_like)
+
+    # Run #2: Re-use the EXACT SAME shared_out (Run_01)!
+    state.start_job({
+        "mode": "single",
+        "threads": 2,
+        "fasta": str(col_like),
+        "outdir": str(shared_out),
+    })
+    deadline = time.time() + 60.0
+    while time.time() < deadline and state.snapshot()["running"]:
+        time.sleep(0.15)
+    st2 = state.snapshot()
+    assert st2["error"] == ""
+    assert st2["overall_pct"] == 100
+    # ChrM and ChrC must be excluded, leaving only Chr1 and Chr2!
+    assert st2["payload"]["n_cores"] == 2
+    assert [d["chrom"] for d in st2["payload"]["dual_scan_list"]] == ["Chr1", "Chr2"]
+    assert [d["chrom"] for d in st2["payload"]["locus_portrait_list"]] == ["Chr1", "Chr2"]

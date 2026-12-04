@@ -650,6 +650,17 @@ class _GuiState:
         worker = threading.Thread(target=self._run_worker, args=(config,), daemon=True)
         worker.start()
 
+    @staticmethod
+    def _is_organelle_record(record_name: str) -> bool:
+        low = record_name.strip().lower()
+        exact_organelles = {
+            "chrm", "chrc", "mt", "pt", "chrpt", "chrmt", "pltd", "mito",
+            "chloroplast", "mitochondrion", "mitochondria", "plastid", "ebv", "chrebv",
+        }
+        if low in exact_organelles:
+            return True
+        return any(tok in low for tok in ("mitochondr", "chloroplast", "plastid"))
+
     def _prepare_sources(self, fasta_paths: list[Path]) -> tuple[list[SequenceSource], dict[str, str]]:
         raw_sources = []
         stem_counts: dict[str, int] = {}
@@ -669,7 +680,18 @@ class _GuiState:
                 stem_counts[base] = 1
                 sample_id = base
             path_to_sample[str(p)] = sample_id
-            for src in fasta_sources([p]):
+
+            file_srcs = fasta_sources([p])
+            non_org = [s for s in file_srcs if not self._is_organelle_record(s.record)]
+            if non_org:
+                file_srcs = non_org
+            max_len = max(((s.end0 or 0) - s.start0 for s in file_srcs), default=0)
+            if max_len >= 2_000_000:
+                nuclear = [s for s in file_srcs if ((s.end0 or 0) - s.start0) >= 500_000]
+                if nuclear:
+                    file_srcs = nuclear
+
+            for src in file_srcs:
                 raw_sources.append(
                     SequenceSource(sample_id, src.chrom, src.path, src.record, src.start0, src.end0)
                 )
@@ -690,6 +712,13 @@ class _GuiState:
             raw_out = _clean_path_str(config.get("outdir") or "")
             outdir = Path(raw_out).expanduser().resolve() if raw_out else (self.default_workdir / "Run_01").resolve()
             outdir.mkdir(parents=True, exist_ok=True)
+            # Clean any leftover stage folders from an earlier run in the same output directory
+            for stage_sub in ("refine", "build-lib", "atomize", "compare", "plot"):
+                sub_path = outdir / stage_sub
+                if sub_path.exists():
+                    shutil.rmtree(sub_path, ignore_errors=True)
+            for stale_file in ("core_manifest.tsv", "run_manifest.json", "CentAtom_Summary.xlsx"):
+                (outdir / stale_file).unlink(missing_ok=True)
             with self.lock:
                 self.outdir = outdir
 

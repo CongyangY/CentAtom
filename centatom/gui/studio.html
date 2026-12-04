@@ -674,6 +674,7 @@
     let mode = "single";
     let globalPalette = "nar";
     let perPlotPalette = {};
+    let selectedLocusIdx = { dual_scan: 0, locus_portrait: 0 };
     let gridCols = 1;
     let openHelpMap = {};
     let dragOffsets = {};
@@ -776,6 +777,22 @@
       }
     }
 
+    function autoUpdateSingleOutdir(fastaPath) {
+      if (!fastaPath) return;
+      const outEl = document.getElementById("out-dir-single");
+      const curOut = outEl.value.trim();
+      if (!curOut) return;
+      const sep = curOut.includes("\\") ? "\\" : "/";
+      const fname = fastaPath.split(/[\\/]/).pop() || "";
+      const stem = fname.replace(/\.(fa|fasta|fna|fas)(\.gz)?$/i, "").replace(/[^A-Za-z0-9._-]+/g, "_");
+      if (!stem) return;
+      const parts = curOut.replace(/[\\/]+$/, "").split(/[\\/]/);
+      if (parts.length >= 2) {
+        parts[parts.length - 1] = stem;
+        outEl.value = parts.join(sep);
+      }
+    }
+
     async function pickSingleFile() {
       const cur = document.getElementById("single-fasta").value.trim();
       const data = await callDialog("single_file", cur);
@@ -783,6 +800,7 @@
       if (data && !data.unreachable && !data.error) {
         if (data.files && data.files.length) {
           document.getElementById("single-fasta").value = data.files[0].path;
+          autoUpdateSingleOutdir(data.files[0].path);
           showBannerMsg(I18N[lang].msgImportedN.replace("{n}", 1));
         }
         return;
@@ -802,6 +820,7 @@
       if (data && !data.unreachable && !data.error) {
         if (data.files && data.files.length) {
           document.getElementById("single-fasta").value = data.files[0].path;
+          autoUpdateSingleOutdir(data.files[0].path);
           showBannerMsg(I18N[lang].msgImportedN.replace("{n}", 1));
         }
         return;
@@ -1142,6 +1161,13 @@
       renderSingleCardSVG(plotId);
     }
 
+    function setPlotLocusIdx(plotId, idxStr) {
+      selectedLocusIdx[plotId] = parseInt(idxStr, 10) || 0;
+      delete customTexts[plotId === "dual_scan" ? "t_ds" : "t_lp"];
+      if (plotId === "dual_scan") delete customTexts["c_ds"];
+      renderSingleCardSVG(plotId);
+    }
+
     function setGridCols(cols) {
       gridCols = cols;
       document.getElementById("figure-stream").className = cols === 2 ? "stream-2col" : "stream-1col";
@@ -1193,11 +1219,27 @@
         const palOpts = `<option value="global" ${chosenPal === "global" ? "selected" : ""}>${I18N[lang].palGlobalOpt}</option>` +
           Object.entries(PALETTES).map(([k, p]) => `<option value="${k}" ${chosenPal === k ? "selected" : ""}>${lang === "en" ? p.label_en : p.label_zh}</option>`).join("");
 
+        let locusSelectHtml = "";
+        if (fig.id === "dual_scan" && liveData?.dual_scan_list?.length > 1) {
+          const curIdx = Math.min(selectedLocusIdx.dual_scan || 0, liveData.dual_scan_list.length - 1);
+          const opts = liveData.dual_scan_list.map((d, idx) =>
+            `<option value="${idx}" ${idx === curIdx ? "selected" : ""}>${d.chrom}</option>`
+          ).join("");
+          locusSelectHtml = `<select onchange="setPlotLocusIdx('dual_scan', this.value)" class="btn" style="padding:5px 7px;font-weight:700;color:var(--primary);">${opts}</select>`;
+        } else if (fig.id === "locus_portrait" && liveData?.locus_portrait_list?.length > 1) {
+          const curIdx = Math.min(selectedLocusIdx.locus_portrait || 0, liveData.locus_portrait_list.length - 1);
+          const opts = liveData.locus_portrait_list.map((d, idx) =>
+            `<option value="${idx}" ${idx === curIdx ? "selected" : ""}>${d.chrom}</option>`
+          ).join("");
+          locusSelectHtml = `<select onchange="setPlotLocusIdx('locus_portrait', this.value)" class="btn" style="padding:5px 7px;font-weight:700;color:var(--primary);">${opts}</select>`;
+        }
+
         return `
           <article class="card" style="display:flex;flex-direction:column;gap:9px;min-width:0;">
             <div class="row-between">
               <strong style="font-size:13.5px;">${title}</strong>
               <div class="row" style="gap:5px;margin-left:auto;">
+                ${locusSelectHtml}
                 <select onchange="setPlotPalette('${fig.id}', this.value)" class="btn" style="padding:5px 7px;max-width:130px;">${palOpts}</select>
                 <button type="button" class="btn" style="padding:5px 8px;" onclick="resetPlotLayout('${fig.id}')">${I18N[lang].btnReset}</button>
                 <div style="position:relative;">
@@ -1307,7 +1349,10 @@
       let m = "";
 
       if (plotId === "dual_scan") {
-        const ds = liveData?.dual_scan;
+        const dsList = liveData?.dual_scan_list;
+        const ds = (dsList && dsList.length)
+          ? dsList[Math.min(selectedLocusIdx.dual_scan || 0, dsList.length - 1)]
+          : liveData?.dual_scan;
         let spikes = "", curve = "M 68 250 ";
         let c0X = 313, c1X = 339, maxMb = "803.5 Mb", midMb = "348.6 Mb", titleDef = "Whole-Chromosome Scan: Wheat Kronos 2A (803.5 Mb)", callDef = "343.7–353.5 Mb (9.8 Mb)";
         if (ds && ds.xs_mb && ds.xs_mb.length > 2) {
@@ -1361,7 +1406,10 @@
           `, "", true)}
         `;
       } else if (plotId === "locus_portrait") {
-        const lp = liveData?.locus_portrait;
+        const lpList = liveData?.locus_portrait_list;
+        const lp = (lpList && lpList.length)
+          ? lpList[Math.min(selectedLocusIdx.locus_portrait || 0, lpList.length - 1)]
+          : liveData?.locus_portrait;
         let barRects = "", dPath = "M 180 264 ";
         const tDef = lp ? `Single-Locus Portrait: ${lp.label} (${lp.start_mb}–${lp.end_mb} Mb)` : "Single-Locus Portrait: Arabidopsis Col-0 CEN4 (Bipartite HOR)";
         if (lp && lp.segments && lp.segments.length) {
@@ -1449,17 +1497,18 @@
         let rows = "";
         const maxLabelMb = liveData?.max_core_mb || 4.0;
         if (tracks) {
-          const gap = Math.min(38, Math.floor(190 / Math.max(1, tracks.length)));
+          const gap = Math.min(38, Math.floor(192 / Math.max(1, tracks.length)));
+          const bh = Math.max(8, Math.min(18, gap - 4));
           tracks.forEach((tr, r) => {
-            const y = 72 + r * gap;
+            const y = 70 + r * gap;
             const fullW = Math.max(40, tr.span_frac * 485);
-            rows += dg(plotId, "lbl_" + r, 122, y + 14, `<text text-anchor="end" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">${txt("bc_" + r, tr.label)}</text>`, "bc_" + r);
-            rows += `<rect x="134" y="${y}" width="${fullW.toFixed(1)}" height="18" fill="#f1f5f9" stroke="#334155"/>`;
+            rows += dg(plotId, "lbl_" + r, 122, y + bh * 0.78, `<text text-anchor="end" font-family="Arial" font-size="${bh < 12 ? 9.5 : 11}" font-weight="bold" fill="#0f172a">${txt("bc_" + r, tr.label)}</text>`, "bc_" + r);
+            rows += `<rect x="134" y="${y}" width="${fullW.toFixed(1)}" height="${bh}" fill="#f1f5f9" stroke="#334155"/>`;
             tr.segments.forEach(s => {
               const sx = 134 + s.u0 * 485;
               const sw = Math.max(1.2, (s.u1 - s.u0) * 485);
               const col = s.ch === "SAT" ? (s.cls.endsWith("001") ? pal.sat : pal.sat2) : pal.rep;
-              rows += `<rect x="${sx.toFixed(1)}" y="${y}" width="${sw.toFixed(1)}" height="18" fill="${col}"/>`;
+              rows += `<rect x="${sx.toFixed(1)}" y="${y}" width="${sw.toFixed(1)}" height="${bh}" fill="${col}"/>`;
             });
           });
         } else {

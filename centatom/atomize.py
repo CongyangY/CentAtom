@@ -209,6 +209,8 @@ def atomize_sources(sources, library, library_meta, outdir, *, sensitivity="stan
     outdir = Path(outdir)
     atomdir = outdir / "atoms"
     atomdir.mkdir(parents=True, exist_ok=True)
+    for stale in atomdir.glob("*.atoms.tsv.gz"):
+        stale.unlink(missing_ok=True)
     options = ["-x", "asm20", "-c", "--eqx", "--secondary=yes", "-N", "20", "-t", str(threads),
                "--q-occ-frac", "0"]
     if any(row["channel"] == "SAT" and int(row["length_bp"]) >= 4000 for row in metadata.values()):
