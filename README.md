@@ -190,7 +190,7 @@ Every stage of `centatom` can also be executed independently:
 | `centatom build-lib` | Unsupervised `SAT` monomer + `REP` retrotransposon library discovery | `centatom_lib.fa`, `centatom_lib_meta.tsv` |
 | `centatom atomize` | `minimap2` alignment, nested repeat splitting & non-overlapping partitioning | `atoms/*.atoms.tsv.gz`, `atomize_summary.tsv` |
 | `centatom compare` | Divergence spectra, L1 distances, UPGMA/NJ trees, Mantel test & partial flow | `pairwise_distances.tsv`, `turnover_by_sample.tsv`, `turnover_by_cluster.tsv` |
-| `centatom plot` | Five 300-DPI PNG + vector PDF diagnostic plots & interpretation guide | `fig1`–`fig5` (`*.png`, `*.pdf`), `FIGURE_GUIDE.md` |
+| `centatom plot` | Publication-grade 300-DPI PNG + editable Arial PDF figures with biological mode guardrails | `fig1`–`fig6b`, `locus_portraits/`, `pangenome_synteny/`, `FIGURE_GUIDE.md` |
 
 Run `centatom <subcommand> --help` (or `CentAtom.exe <subcommand> --help`) for full parameter documentation.
 
@@ -210,11 +210,13 @@ To test concordance between centromeric repeat turnover and nuclear gene phyloge
 
 ## Benchmarks & Manuscript Reproducibility
 
-- **Whole-chromosome & multi-tool benchmarks**: Pre-computed summary tables, SHA256 input provenance receipts, and methodology reports for the 42-chromosome uncropped panel, 173-centromere localization ablation panel, and 6-tool standalone predictor benchmark (CentAtom, EasyCen, CentIER, CentroMiner/quarTeT, CentriVision, and RepeatOBserver) are provided in [`benchmarks/`](benchmarks/):
-  - [Uncropped 42-chromosome report](benchmarks/whole_chrom_benchmark/WHOLE_CHROM_REPORT.md)
-  - [Six-tool peer predictor benchmark report](benchmarks/peer_benchmark/PEER_BENCHMARK_REPORT.md)
-  - [173-sequence localization & ablation report](benchmarks/localization_benchmark/BENCHMARK_REPORT.md)
-- **Pangenome workflows, figures & supplementary tables**: Automated scripts to download public gapless pangenome assemblies (*Arabidopsis*, rice, and soybean), execute CentAtom cohorts, and regenerate Main Figures 1–6, Supplementary Figures S1–S14, and Supplementary Tables S1–S9 are documented in [`workflows/README.md`](workflows/README.md).
+To keep `git clone https://github.com/CongyangY/CentAtom.git` lightweight and strictly focused on the software package, all manuscript figure/table generation scripts and pre-computed multi-tool benchmark ledgers are maintained in a dedicated companion repository — **[CongyangY/CentAtom-manuscript](https://github.com/CongyangY/CentAtom-manuscript)**:
+
+- **Whole-chromosome & multi-tool benchmarks**: Pre-computed summary tables, SHA256 input provenance receipts, and methodology reports for the 42-chromosome uncropped panel, 173-centromere localization ablation panel, and 6-tool standalone predictor benchmark (CentAtom, EasyCen, CentIER, CentroMiner/quarTeT, CentriVision, and RepeatOBserver):
+  - [Uncropped 42-chromosome report](https://github.com/CongyangY/CentAtom-manuscript/blob/main/benchmarks/whole_chrom_benchmark/WHOLE_CHROM_REPORT.md)
+  - [Six-tool peer predictor benchmark report](https://github.com/CongyangY/CentAtom-manuscript/blob/main/benchmarks/peer_benchmark/PEER_BENCHMARK_REPORT.md)
+  - [173-sequence localization & ablation report](https://github.com/CongyangY/CentAtom-manuscript/blob/main/benchmarks/localization_benchmark/BENCHMARK_REPORT.md)
+- **Manuscript figures, supplementary tables & pangenome cohorts**: Exact scripts (`make_main_figures.py`, `make_supp_figures.py`, `make_supp_tables.py`, `style_utils.py`, and cohort runners) reproducing Main Figures 1–6, Supplementary Figures S1–S14, and Supplementary Tables S1–S9 are hosted at **[https://github.com/CongyangY/CentAtom-manuscript](https://github.com/CongyangY/CentAtom-manuscript)**. (Routine users do not need that repository: `centatom run` / `centatom plot` and `CentAtom Desktop Studio` already natively output manuscript-identical locus portraits, physical barcodes, monomer spectra, and pan-centromere synteny plots.)
 
 ---
 

@@ -190,7 +190,7 @@ accC	Chr1	genomes/accC.fa.gz	Chr1
 | `centatom build-lib` | 无监督 `SAT` 串联单体 + `REP` 逆转座子双通道建库 | `centatom_lib.fa`、`centatom_lib_meta.tsv` |
 | `centatom atomize` | 调用 `minimap2` 比对、嵌套转座切分与零碱基重叠分配 | `atoms/*.atoms.tsv.gz`、`atomize_summary.tsv` |
 | `centatom compare` | 物理分化度谱、L1 距离、UPGMA/NJ 树、Mantel 检验与最小费用部分流 | `pairwise_distances.tsv`、`turnover_by_sample.tsv`、`turnover_by_cluster.tsv` |
-| `centatom plot` | 生成 5 套 300-DPI PNG + 矢量 PDF 诊断图谱与双语读图指南 | `fig1`–`fig5` (`*.png`, `*.pdf`)、`FIGURE_GUIDE.md` |
+| `centatom plot` | 按模式严格把关输出论文同款 300-DPI PNG + 可编辑 Arial 矢量 PDF 图谱与读图指南 | `fig1`–`fig6b`、`locus_portraits/`、`pangenome_synteny/`、`FIGURE_GUIDE.md` |
 
 运行 `centatom <子命令> --help`（或 `CentAtom.exe <子命令> --help`）可查看全部详细参数说明。
 
@@ -210,11 +210,13 @@ accC	Chr1	genomes/accC.fa.gz	Chr1
 
 ## 基准评测与论文复现（Benchmarks & Reproducibility）
 
-- **全染色体与多工具独立评测**：[`benchmarks/`](benchmarks/) 目录提供了 42 条完整未裁剪真核染色体评测集、173 条序列消融实验集以及 6 款主流无监督着丝粒预测工具（CentAtom、EasyCen、CentIER、CentroMiner/quarTeT、CentriVision 与 RepeatOBserver）的预计算结果表、输入序列 SHA256 校验回执与完整方法学报告：
-  - [42 条完整未裁剪染色体评测报告](benchmarks/whole_chrom_benchmark/WHOLE_CHROM_REPORT.md)
-  - [6 款主流着丝粒预测软件对比评测报告](benchmarks/peer_benchmark/PEER_BENCHMARK_REPORT.md)
-  - [173 条序列定位与消融实验报告](benchmarks/localization_benchmark/BENCHMARK_REPORT.md)
-- **泛基因组分析流程与全套论文图表复现**：自动下载公开无间隙（T2T/gapless）泛基因组组装（拟南芥、水稻、大豆）、批量运行 CentAtom 队列并一键重新生成正文图 Fig. 1–6、补充图 Fig. S1–S14 及补充表 Table S1–S9 的完整脚本说明详见 [`workflows/README.md`](workflows/README.md)。
+为保证用户执行 `git clone https://github.com/CongyangY/CentAtom.git` 时仅下载纯净精简的软件本体（不夹带论文多队列评测与组图脚本），论文全套图表生成代码与预计算评测数据独立托管于配套仓库 **[CongyangY/CentAtom-manuscript](https://github.com/CongyangY/CentAtom-manuscript)**：
+
+- **全染色体与多工具独立评测**：提供 42 条完整未裁剪真核染色体评测集、173 条序列消融实验集以及 6 款主流无监督着丝粒预测工具（CentAtom、EasyCen、CentIER、CentroMiner/quarTeT、CentriVision 与 RepeatOBserver）的预计算结果表、输入序列 SHA256 校验回执与方法学报告：
+  - [42 条完整未裁剪染色体评测报告](https://github.com/CongyangY/CentAtom-manuscript/blob/main/benchmarks/whole_chrom_benchmark/WHOLE_CHROM_REPORT.md)
+  - [6 款主流着丝粒预测软件对比评测报告](https://github.com/CongyangY/CentAtom-manuscript/blob/main/benchmarks/peer_benchmark/PEER_BENCHMARK_REPORT.md)
+  - [173 条序列定位与消融实验报告](https://github.com/CongyangY/CentAtom-manuscript/blob/main/benchmarks/localization_benchmark/BENCHMARK_REPORT.md)
+- **全套论文正文主图、补充图与补充表生成代码**：用于一键复现论文正文主图 **Fig. 1–6**、补充图 **Fig. S1–S14**、补充表 **Table S1–S9** 及公开泛基因组队列分析的全部原始脚本（`make_main_figures.py`、`make_supp_figures.py`、`make_supp_tables.py`、`style_utils.py` 等）详见 **[https://github.com/CongyangY/CentAtom-manuscript](https://github.com/CongyangY/CentAtom-manuscript)**。（日常分析无需下载该仓库：`centatom run` / `centatom plot` 与桌面版 `CentAtom.exe` 已原生内置论文同款单基因座 45° 三角形肖像图、物理结构条形码、单体周期谱与泛着丝粒进化树-共线性-散度三联主图。）
 
 ---
 

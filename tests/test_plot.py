@@ -113,16 +113,18 @@ def test_plot_emits_all_five_families_as_300_dpi_png_and_pdf(tmp_path, monkeypat
 
     figures = [
         "fig1_age_landscape", "fig2_distance_and_tree", "fig3_turnover_flux",
-        "fig4_spatial_refinement", "fig5_spatial_age_gradient",
+        "fig4_spatial_refinement", "fig5_spatial_age_gradient", "fig6_repeat_architecture",
     ]
     for table in ("recent_burst_summary.tsv", "spatial_age_bins.tsv", "spatial_age_center_edge.tsv"):
         assert (output / table).stat().st_size > 100
-    assert len(list(output.iterdir())) == 14
+    assert len(list(output.iterdir())) == 16
+    assert not (output / "locus_portraits").exists()  # No FASTAs on disk -> must not fabricate portraits!
+    assert not (output / "pangenome_synteny").exists()
     guide = (output / "FIGURE_GUIDE.md").read_text(encoding="utf-8")
     assert all(term in guide for term in ("图表导读", "TV-partial", "Relative boundary error", "div_hist_unit_l1", "Wilcoxon"))
     for name in figures:
         with Image.open(output / f"{name}.png") as image:
-            assert image.width > 1000 and image.height > 650
+            assert image.width > 1000 and image.height > 450
             assert all(abs(dpi - 300) < 0.1 for dpi in image.info["dpi"])
             assert image.convert("L").getextrema()[0] < 130
         pdf = (output / f"{name}.pdf").read_bytes()
@@ -154,3 +156,44 @@ def test_balanced_cross_chromosome_turnover_retains_opposite_age_band_changes(tm
     assert groups == ["Chr1", "Chr2"]
     assert changes[0][0] == "SAT_C_001"
     np.testing.assert_array_equal(changes[0][1], [0.22, 0.0, 0.0, -0.22, 0.0, 0.0])
+
+
+def test_single_genome_vs_pangenome_manuscript_suites_and_mode_guardrails(tmp_path):
+    from pathlib import Path
+    from centatom import cli
+
+    repo_root = Path(__file__).resolve().parent.parent
+    qdata = repo_root / "examples" / "quickstart" / "data"
+    fastas = sorted(qdata.glob("*.fa.gz"))
+    assert len(fastas) >= 2
+
+    # 1. Single-genome run: MUST emit locus_portraits + fig6, MUST NOT emit fig2/fig3/pangenome_synteny!
+    single_out = tmp_path / "single_run"
+    assert cli.main(["run", "--fasta", str(fastas[0]), "--threads", "2", "--outdir", str(single_out)]) == 0
+    s_plot = single_out / "plot"
+    assert (s_plot / "fig1_age_landscape.pdf").is_file()
+    assert (s_plot / "fig4_spatial_refinement.pdf").is_file()
+    assert (s_plot / "fig5_spatial_age_gradient.pdf").is_file()
+    assert (s_plot / "fig6_repeat_architecture.pdf").is_file()
+    assert (s_plot / "fig6b_monomer_periodicity.pdf").is_file()
+    assert any((s_plot / "locus_portraits").glob("portrait_*.pdf"))
+    assert not (s_plot / "fig2_distance_and_tree.pdf").exists()
+    assert not (s_plot / "fig3_turnover_flux.pdf").exists()
+    assert not (s_plot / "pangenome_synteny").exists()
+
+    # 2. Multi-sample pangenome run on homologous Chr1: MUST emit fig2, fig3, AND pangenome_synteny/synteny_Chr1!
+    manifest = tmp_path / "pan_manifest.tsv"
+    manifest.write_text(
+        "sample\tchrom\tfasta_path\n"
+        f"accA\tChr1\t{fastas[0]}\n"
+        f"accB\tChr1\t{fastas[1]}\n",
+        encoding="utf-8",
+    )
+    pan_out = tmp_path / "pan_run"
+    assert cli.main(["run", "--manifest", str(manifest), "--threads", "2", "--outdir", str(pan_out)]) == 0
+    p_plot = pan_out / "plot"
+    assert (p_plot / "fig2_distance_and_tree.pdf").is_file()
+    assert (p_plot / "fig3_turnover_flux.pdf").is_file()
+    assert (p_plot / "fig6_repeat_architecture.pdf").is_file()
+    assert (p_plot / "pangenome_synteny" / "synteny_Chr1.pdf").is_file()
+    assert (p_plot / "pangenome_synteny" / "synteny_Chr1.png").is_file()

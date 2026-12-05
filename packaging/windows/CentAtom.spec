@@ -37,6 +37,7 @@ for libs_dir_name in ("POT.libs", "ot.libs"):
 hiddenimports = [
     "centatom._fast_kmer",
     "centatom._numerics",
+    "centatom.plot_manuscript",
     "centatom.gui",
     "centatom.gui.server",
     "centatom.gui.plots_svg",

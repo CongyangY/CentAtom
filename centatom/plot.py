@@ -949,27 +949,62 @@ With one reference interval and an inferred core, **IoU** is intersection width 
 
 将每个核心区等分为 20 个相对位置窗口。曲线比较核心区平均 dJC 的中位数与四分位距；柱形比较各分化带占已分配碱基的比例，虚线表示卫星重复占比。中心取中间 20%，两侧各取 10% 合并为边缘。配对检验以核心区为单位，避免把单个重复原子当作独立生物学样本。梯度可以描述分化程度与位置的关系，尚不足以确立均质化方向或活性着丝粒边界。
 
+## Fig. 6 · Physical repeat architecture & monomer periodicity | 物理结构条形码与单体周期谱
+
+`fig6_repeat_architecture` renders exact non-overlapping base-pair repeat intervals across each refined centromere core, distinguishing top tandem satellite (`SAT`) subfamilies and nested retrotransposon (`REP`) insertions. When tandem satellites with significant 12-mer self-spacing periodicity are present, `fig6b_monomer_periodicity` reports the normalized canonical 12-mer lag spectrum (`50–400 bp`).
+
+`fig6_repeat_architecture` 按物理坐标绘制零重叠重复序列结构条形码，区分主要卫星亚家族与嵌套逆转座子岛；当存在显著串联卫星周期信号时，同步生成 `fig6b_monomer_periodicity` 规范 12-mer 自间距单体周期谱。
+
+## Single-Locus Portraits (`locus_portraits/`) & Pan-Centromere Synteny (`pangenome_synteny/`) | 单基因座肖像与泛着丝粒共线性主图
+
+- **`locus_portraits/portrait_<sample>_<chrom>.{png,pdf}`** (emitted when underlying FASTA sequences are accessible): 4-track single-locus structural portrait combining (A) a 45°-rotated triangular `k-mer` TF-IDF cosine self-similarity heatmap (`Lag (Mb)`), (B) raw window signal and changepoint step fit, (C) zoomed core subfamily barcode, and (D) per-atom `dJC` divergence scatter with running median and interquartile ribbon.
+- **`pangenome_synteny/synteny_<chrom>.{png,pdf}`** (emitted strictly in multi-sample pangenome mode for homologous chromosomes with ≥ 2 accessions and accessible FASTAs): combines (A) repeat-distance UPGMA tree, (B) midpoint-aligned physical repeat barcodes joined by reciprocal-best sequence synteny (gray) and inversion (terracotta) Bézier ribbons, and (C) shared-scale unnormalized physical `dJC` histograms. Single-genome runs omit pangenome distance, turnover, and synteny plots to avoid artificial cross-chromosome comparisons.
+
 """
 
 
 def plot_results(atomize_dir, compare_dir, outdir, *, refine_dir=None, truth_bed=None, chromosomes=None):
-    """Render the five plot families and reading guide, optionally for selected chromosomes."""
+    """Render publication-grade CentAtom figures with mode-aware and data-availability guardrails."""
+    from .plot_manuscript import (
+        render_locus_portraits_if_sequences_present,
+        render_monomer_periodicity_if_present,
+        render_pangenome_synteny_if_applicable,
+        render_repeat_architecture_figure,
+    )
+
     output = Path(outdir)
     output.mkdir(parents=True, exist_ok=True)
+    atomize_path = Path(atomize_dir)
     compare_dir = Path(compare_dir)
     refine_dir = Path(refine_dir) if refine_dir is not None else None
     if isinstance(chromosomes, str):
         chromosomes = chromosomes.split(",")
     chromosomes = {chrom.strip() for chrom in chromosomes if chrom.strip()} if chromosomes else set()
-    cores, core_extents, cluster_labels = _read_atoms(Path(atomize_dir), chromosomes)
+    cores, core_extents, cluster_labels = _read_atoms(atomize_path, chromosomes)
     if not cores:
         raise ValueError("atomize_summary.tsv contains no cores to plot")
 
+    multi_sample = len({sample for sample, _ in cores}) >= 2
+    truth_intervals = _bed_intervals(truth_bed)
+
     with plt.rc_context(_STYLE):
         _age_figure(cores, cluster_labels, output)
-        _distance_figure(compare_dir, output, chromosomes)
-        _flux_figure(compare_dir, output, cores, cluster_labels)
+        if multi_sample:
+            _distance_figure(compare_dir, output, chromosomes)
+            _flux_figure(compare_dir, output, cores, cluster_labels)
         _spatial_figure(cores, core_extents, refine_dir, truth_bed, output)
         _gradient_figure(cores, core_extents, output)
+
+    if any(cores.values()):
+        render_repeat_architecture_figure(cores, core_extents, cluster_labels, truth_intervals, output)
+        render_monomer_periodicity_if_present(cores, atomize_path, output)
+        render_locus_portraits_if_sequences_present(
+            cores, core_extents, cluster_labels, atomize_path, refine_dir, truth_intervals, output
+        )
+        if multi_sample:
+            render_pangenome_synteny_if_applicable(
+                cores, core_extents, cluster_labels, atomize_path, compare_dir, refine_dir, output
+            )
+
     (output / "FIGURE_GUIDE.md").write_text(_FIGURE_GUIDE, encoding="utf-8")
     return output

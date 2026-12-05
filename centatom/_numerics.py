@@ -471,8 +471,10 @@ def dendrogram(
             ax.set_xlim(0.0, 10.0 * n)
             ax.set_ylim(0.0, max_d * 1.05 if max_d > 0 else 1.0)
         if no_labels:
-            ax.set_xticks([])
-            ax.set_yticks([])
+            if orientation in ("left", "right"):
+                ax.set_yticks([])
+            else:
+                ax.set_xticks([])
 
     return {"leaves": leaves, "icoord": icoord, "dcoord": dcoord, "color_list": colors}
 
@@ -533,6 +535,7 @@ def _get_emd_wrap():
     if meipass:
         roots.extend([Path(meipass) / "centatom_ext", Path(meipass)])
     roots.append(Path(__file__).resolve().parent)
+    roots.extend(Path(p) / "ot" / "lp" for p in sys.path if p)
 
     for r in roots:
         if r.is_dir():
