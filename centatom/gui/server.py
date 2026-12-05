@@ -381,6 +381,34 @@ def _win32_ctypes_fallback_dialog(dialog_mode: str, start_dir: str) -> dict:
         ole32.CoTaskMemFree(pidl)
 
 
+def _load_win_dialogs_dll():
+    """Load bundled lightweight Win32 IFileOpenDialog helper DLL (~25 KB, zero Tcl/Tk)."""
+    if os.name != "nt":
+        return None
+    roots = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.extend([Path(meipass) / "bin", Path(meipass)])
+    if getattr(sys, "executable", None):
+        exe_dir = Path(sys.executable).resolve().parent
+        roots.extend([exe_dir / "bin", exe_dir])
+    pkg_dir = Path(__file__).resolve().parent.parent
+    roots.extend([pkg_dir / "bin", pkg_dir.parent / "bin"])
+    for r in roots:
+        cand = r / "_win_dialogs.dll"
+        if cand.is_file():
+            try:
+                dll = ctypes.CDLL(str(cand))
+                dll.centatom_open_dialog.argtypes = [ctypes.c_int, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_int]
+                dll.centatom_open_dialog.restype = ctypes.c_int
+                dll.centatom_close_active_dialog.argtypes = []
+                dll.centatom_close_active_dialog.restype = None
+                return dll
+            except Exception:
+                pass
+    return None
+
+
 class _DialogDispatcher:
     """Runs all OS native file/folder dialogs on a single dedicated STA thread so windows never hide or deadlock."""
 
@@ -388,6 +416,7 @@ class _DialogDispatcher:
         self._req_q: queue.Queue = queue.Queue()
         self._busy_lock = threading.Lock()
         self._active_popup_hwnd: int = 0
+        self._win_dll = _load_win_dialogs_dll()
         self._worker = threading.Thread(target=self._loop, name="CentAtomDialogSTA", daemon=True)
         self._worker.start()
 
@@ -397,6 +426,11 @@ class _DialogDispatcher:
 
     def close_active_popup(self):
         """Send WM_CLOSE to any open file/folder dialog if the main app window closes."""
+        if self._win_dll is not None:
+            try:
+                self._win_dll.centatom_close_active_dialog()
+            except Exception:
+                pass
         hwnd = self._active_popup_hwnd
         if os.name == "nt" and hwnd:
             try:
@@ -426,7 +460,7 @@ class _DialogDispatcher:
                 pass
         tk_root = None
         tk_filedialog = None
-        if sys.platform != "darwin":
+        if sys.platform != "darwin" and self._win_dll is None:
             try:
                 import tkinter as tk
                 from tkinter import filedialog
@@ -456,6 +490,23 @@ class _DialogDispatcher:
         if cleaned_init and Path(cleaned_init).is_file():
             cleaned_init = str(Path(cleaned_init).parent)
         start_dir = str(Path(cleaned_init).expanduser()) if cleaned_init and Path(cleaned_init).exists() else str(Path.home())
+
+        # 0. Modern Windows 10/11 COM IFileOpenDialog via native _win_dialogs.dll (zero Tcl/Tk bloat!)
+        if self._win_dll is not None:
+            mode_id = {"single_file": 0, "multi_files": 1, "import_folder": 2, "output_folder": 3}.get(dialog_mode, 0)
+            buf_cap = 131072
+            out_buf = ctypes.create_unicode_buffer(buf_cap)
+            rc = self._win_dll.centatom_open_dialog(mode_id, start_dir, out_buf, buf_cap)
+            if rc == 1 and out_buf.value:
+                lines = [ln.strip() for ln in out_buf.value.splitlines() if ln.strip()]
+                if dialog_mode == "output_folder" and lines:
+                    return {"folder": str(Path(lines[0]).resolve())}
+                if dialog_mode == "import_folder" and lines:
+                    folder = Path(lines[0]).resolve()
+                    return {"folder": str(folder), "files": _file_info_list(_scan_folder_fastas(folder))}
+                return {"files": _file_info_list(lines)}
+            if rc == 0:
+                return {"cancelled": True, "files": []}
 
         # 1. macOS Cocoa Finder via osascript
         if sys.platform == "darwin":

@@ -48,9 +48,9 @@
 ### 方式一：Windows 免安装便携 `.ZIP` 包（双击图形界面 + `CMD` 命令行双用）
 
 1. 从 [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest) 下载 **`CentAtom-v1.0.0-Windows-x64-Portable.zip`**。
-2. 将压缩包完整解压至任意本地目录（例如 `D:\CentAtom`，请勿在压缩软件内未解压直接双击）。
-3. **图形界面点选运行**：直接双击 **`CentAtom.exe`**（或 `Start_CentAtom_GUI.bat`）即可启动可视化工作台。
-4. **Windows `CMD` 或 PowerShell 命令行运行**：在该文件夹打开 `cmd.exe`，直接运行 `CentAtom.exe --help` 即可调用全部命令行功能（内置 `bin\minimap2.exe` 会被自动识别）。
+2. 将压缩包完整解压至任意本地目录（例如 `D:\CentAtom`，极简轻量布局，解压后仅约 30 MB）。
+3. **图形界面点选运行**：直接双击 **`CentAtom.exe`** 即可启动可视化工作台（瞬间弹出动态进度条加载画面，后台静默初始化单文件引擎，全程零黑框）。
+4. **Windows `CMD` 或 PowerShell 命令行运行**：在该文件夹打开 `cmd.exe`，直接运行 `centatom-cli.exe --help` 即可调用全部命令行功能（内置 `bin\minimap2.exe` 会被自动识别）。
 
 ### 方式二：`git clone` + Conda / Mamba 安装（推荐用于 Linux / macOS / 超算集群）
 

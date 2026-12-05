@@ -9,8 +9,12 @@ from time import perf_counter
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
-from scipy.ndimage import uniform_filter1d
-from scipy.stats import rankdata
+
+try:
+    from scipy.ndimage import uniform_filter1d
+    from scipy.stats import rankdata
+except ImportError:
+    from ._numerics import rankdata, uniform_filter1d
 
 from .fast_kmer import canonical_kmers, tfidf_matrix
 from .io_utils import load_sequences, read_bed, write_tsv

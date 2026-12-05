@@ -7,10 +7,18 @@ from itertools import combinations
 from pathlib import Path
 
 import numpy as np
-from ot.lp import emd
-from scipy.cluster.hierarchy import linkage, to_tree
-from scipy.spatial.distance import pdist, squareform
-from scipy.stats import rankdata
+
+try:
+    from ot.lp import emd
+except ImportError:
+    from ._numerics import emd_standalone as emd
+
+try:
+    from scipy.cluster.hierarchy import linkage, to_tree
+    from scipy.spatial.distance import pdist, squareform
+    from scipy.stats import rankdata
+except ImportError:
+    from ._numerics import linkage, pdist, rankdata, squareform, to_tree
 
 
 METHODS = ("div_hist_abs_l1", "div_hist_unit_l1", "within_cluster_tv_partial_abs")

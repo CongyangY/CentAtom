@@ -1,7 +1,11 @@
 """Strand-invariant k-mer codes and sparse, sublinear TF-IDF features."""
 
 import numpy as np
-from scipy.sparse import csr_matrix
+
+try:
+    from scipy.sparse import csr_matrix
+except ImportError:
+    from ._numerics import csr_matrix
 
 try:
     from . import _fast_kmer

@@ -1,9 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
+"""Slim single-file PyInstaller spec for CentAtom engine (excludes SciPy & Tcl/Tk bloat)."""
+
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_submodules
+import sysconfig
 
 ROOT = Path(SPECPATH).resolve().parent.parent
-VENDOR_BIN = Path(SPECPATH).resolve() / "vendor" / "bin"
+PLATLIB = Path(sysconfig.get_paths()["platlib"])
 
 datas = [
     (str(ROOT / "centatom" / "gui" / "studio.html"), "centatom/gui"),
@@ -11,14 +13,22 @@ datas = [
     (str(ROOT / "LICENSE"), "."),
 ]
 
+# Bundle ONLY POT's ~180 KB Cython network-simplex extension (emd_wrap*.pyd) without full POT/SciPy
 binaries = []
-if VENDOR_BIN.is_dir():
-    for item in VENDOR_BIN.iterdir():
-        if item.is_file():
-            binaries.append((str(item), "bin"))
+ot_lp_dir = PLATLIB / "ot" / "lp"
+if ot_lp_dir.is_dir():
+    for pyd in ot_lp_dir.glob("emd_wrap*"):
+        if pyd.is_file() and pyd.suffix.lower() in {".pyd", ".so"}:
+            binaries.append((str(pyd), "centatom_ext"))
+for libs_dir_name in ("POT.libs", "ot.libs"):
+    libs_dir = PLATLIB / libs_dir_name
+    if libs_dir.is_dir():
+        for dll in libs_dir.glob("*.dll"):
+            binaries.append((str(dll), "."))
 
 hiddenimports = [
     "centatom._fast_kmer",
+    "centatom._numerics",
     "centatom.gui",
     "centatom.gui.server",
     "centatom.gui.plots_svg",
@@ -26,17 +36,43 @@ hiddenimports = [
     "matplotlib.backends.backend_agg",
     "matplotlib.backends.backend_pdf",
     "matplotlib.backends.backend_svg",
-    "scipy.cluster.hierarchy",
-    "scipy.spatial.distance",
-    "scipy.stats",
     "threadpoolctl",
-    "tkinter",
-    "tkinter.filedialog",
 ]
-hiddenimports += collect_submodules("ot")
 
-gui_a = Analysis(
-    [str(Path(SPECPATH) / "CentAtom_Desktop.py")],
+excludes = [
+    "scipy",
+    "ot",
+    "tkinter",
+    "_tkinter",
+    "tcl",
+    "tk",
+    "PIL.ImageTk",
+    "PIL.ImageQt",
+    "matplotlib.backends._backend_tk",
+    "matplotlib.backends.backend_tkagg",
+    "matplotlib.backends.backend_qt",
+    "matplotlib.backends.backend_qtagg",
+    "matplotlib.tests",
+    "numpy.f2py",
+    "numpy.tests",
+    "numpy.distutils",
+    "pytest",
+    "IPython",
+    "notebook",
+    "pandas",
+    "openpyxl",
+    "setuptools",
+    "pip",
+    "wheel",
+    "pkg_resources",
+    "unittest",
+    "pydoc",
+    "doctest",
+    "sqlite3",
+]
+
+a = Analysis(
+    [str(Path(SPECPATH) / "CentAtom_CLI.py")],
     pathex=[str(ROOT)],
     binaries=binaries,
     datas=datas,
@@ -44,62 +80,56 @@ gui_a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest", "IPython", "notebook"],
+    excludes=excludes,
     noarchive=False,
 )
-gui_pyz = PYZ(gui_a.pure)
 
-# Pure Windows GUI executable: console=False -> ZERO black CMD window when double-clicked!
-gui_exe = EXE(
-    gui_pyz,
-    gui_a.scripts,
+
+def _keep_data(entry) -> bool:
+    dest = entry[0].replace("\\", "/")
+    low = dest.lower()
+    if "/sample_data/" in low or low.startswith("mpl-data/sample_data"):
+        return False
+    if "mpl-data/fonts/pdfcorefonts" in low or "mpl-data/fonts/afm" in low:
+        return False
+    if "mpl-data/fonts/ttf/" in low:
+        fname = Path(dest).name
+        if not fname.startswith(("DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSans-Oblique.ttf")):
+            return False
+    if low.startswith(("_tcl_data", "_tk_data", "tcl/", "tk/")):
+        return False
+    if "/tests/" in low or low.endswith(".pdb"):
+        return False
+    return True
+
+
+def _keep_binary(entry) -> bool:
+    dest = entry[0].replace("\\", "/").lower()
+    fname = Path(dest).name
+    if fname.startswith(("tcl8", "tk8", "_tkinter")):
+        return False
+    if dest.endswith(".pdb"):
+        return False
+    return True
+
+
+a.datas = [d for d in a.datas if _keep_data(d)]
+a.binaries = [b for b in a.binaries if _keep_binary(b)]
+
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.datas,
     [],
-    exclude_binaries=True,
-    name="CentAtom",
+    name="centatom-engine",
     debug=False,
     bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
-    console=False,
-)
-
-cli_a = Analysis(
-    [str(Path(SPECPATH) / "CentAtom_CLI.py")],
-    pathex=[str(ROOT)],
-    binaries=[],
-    datas=[],
-    hiddenimports=hiddenimports,
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=["pytest", "IPython", "notebook"],
-    noarchive=False,
-)
-cli_pyz = PYZ(cli_a.pure)
-
-# Companion console CLI executable sharing the exact same _internal folder for CMD/PowerShell users
-cli_exe = EXE(
-    cli_pyz,
-    cli_a.scripts,
-    [],
-    exclude_binaries=True,
-    name="centatom-cli",
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
-    console=True,
-)
-
-coll = COLLECT(
-    gui_exe,
-    gui_a.binaries,
-    gui_a.datas,
-    cli_exe,
-    cli_a.binaries,
-    cli_a.datas,
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="CentAtom",
+    runtime_tmpdir=None,
+    console=True,
 )

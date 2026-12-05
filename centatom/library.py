@@ -13,9 +13,13 @@ from pathlib import Path
 from time import perf_counter
 
 import numpy as np
-from scipy.cluster.hierarchy import fcluster, linkage
-from scipy.sparse import csr_matrix
-from scipy.spatial.distance import squareform
+
+try:
+    from scipy.cluster.hierarchy import fcluster, linkage
+    from scipy.sparse import csr_matrix
+    from scipy.spatial.distance import squareform
+except ImportError:
+    from ._numerics import csr_matrix, fcluster, linkage, squareform
 
 from .fast_kmer import canonical_kmers, tfidf_matrix
 from .io_utils import resolve_minimap2, write_fasta, write_tsv

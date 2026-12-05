@@ -2,75 +2,113 @@ $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot  = Resolve-Path (Join-Path $ScriptDir "..\..")
-$VendorBin = Join-Path $ScriptDir "vendor\bin"
+$VendorDir = Join-Path $ScriptDir "vendor"
+$VendorBin = Join-Path $VendorDir "bin"
 $PkgBin    = Join-Path $RepoRoot "centatom\bin"
 $DistDir   = Join-Path $RepoRoot "dist"
 
 New-Item -ItemType Directory -Force -Path $VendorBin | Out-Null
-New-Item -ItemType Directory -Force -Path $PkgBin | Out-Null
+# Ensure centatom\bin has no stale duplicate minimap2.exe before pip install
+if (Test-Path $PkgBin) {
+    Get-ChildItem -Path $PkgBin -File -ErrorAction SilentlyContinue | Remove-Item -Force
+}
 
-# 1. Build standalone static Windows x64 minimap2.exe (v2.31) from official release source if not cached
+$MingwBin = "C:\msys64\mingw64\bin"
+if (-not (Test-Path (Join-Path $MingwBin "gcc.exe"))) {
+    & "C:\msys64\usr\bin\pacman.exe" -Sy --noconfirm mingw-w64-x86_64-gcc mingw-w64-x86_64-zlib make
+}
+
+# 1. Build stripped static Windows x64 minimap2.exe (~2 MB) + native Win32 splash launcher & COM dialog DLL
 $Mm2Exe = Join-Path $VendorBin "minimap2.exe"
 if (-not (Test-Path $Mm2Exe)) {
     $Mm2Ver = "2.31"
     $Mm2Url = "https://github.com/lh3/minimap2/releases/download/v$Mm2Ver/minimap2-$Mm2Ver.tar.bz2"
     $TarTmp = Join-Path $env:TEMP "minimap2-$Mm2Ver.tar.bz2"
     $ExtTmp = Join-Path $env:TEMP "minimap2_src_$Mm2Ver"
-    Write-Host "[1/5] Downloading official minimap2 v$Mm2Ver source and compiling static minimap2.exe..."
+    Write-Host "[1/5] Downloading official minimap2 v$Mm2Ver source and compiling stripped static minimap2.exe..."
     Invoke-WebRequest -Uri $Mm2Url -OutFile $TarTmp
     if (Test-Path $ExtTmp) { Remove-Item -Recurse -Force $ExtTmp }
     New-Item -ItemType Directory -Force -Path $ExtTmp | Out-Null
     tar -xjf $TarTmp -C $ExtTmp
 
     $SrcDir = Join-Path $ExtTmp "minimap2-$Mm2Ver"
-    $MingwBin = "C:\msys64\mingw64\bin"
-    if (-not (Test-Path (Join-Path $MingwBin "gcc.exe"))) {
-        & "C:\msys64\usr\bin\pacman.exe" -Sy --noconfirm mingw-w64-x86_64-gcc mingw-w64-x86_64-zlib make
-    }
     $OldPath = $env:PATH
     $env:PATH = "$MingwBin;C:\msys64\usr\bin;$env:PATH"
     Push-Location $SrcDir
     try {
         $MakeCmd = if (Get-Command mingw32-make -ErrorAction SilentlyContinue) { "mingw32-make" } else { "make" }
-        & $MakeCmd CC=gcc CFLAGS="-g -Wall -O2 -Wc++-compat -static" LIBS="-static -lm -lz -lpthread" minimap2.exe
+        & $MakeCmd CC=gcc CFLAGS="-O2 -s -Wall -Wc++-compat -static" LIBS="-static -lm -lz -lpthread" minimap2.exe
         if (-not (Test-Path (Join-Path $SrcDir "minimap2.exe"))) {
-            & $MakeCmd CC=gcc CFLAGS="-g -Wall -O2 -Wc++-compat -static" LIBS="-static -lm -lz -lpthread"
+            & $MakeCmd CC=gcc CFLAGS="-O2 -s -Wall -Wc++-compat -static" LIBS="-static -lm -lz -lpthread"
         }
+        $BuiltExe = Get-ChildItem -Path $SrcDir -Filter "minimap2*.exe" | Select-Object -First 1
+        if (-not $BuiltExe) { throw "Failed to compile static minimap2.exe!" }
+        & strip -s $BuiltExe.FullName
+        Copy-Item $BuiltExe.FullName -Destination $Mm2Exe -Force
     }
     finally {
         Pop-Location
         $env:PATH = $OldPath
     }
-
-    $BuiltExe = Get-ChildItem -Path $SrcDir -Filter "minimap2*.exe" | Select-Object -First 1
-    if (-not $BuiltExe) { throw "Failed to compile static minimap2.exe!" }
-    Copy-Item $BuiltExe.FullName -Destination $Mm2Exe -Force
-    if (Test-Path (Join-Path $SrcDir "LICENSE.txt")) {
-        Copy-Item (Join-Path $SrcDir "LICENSE.txt") -Destination (Join-Path $VendorBin "LICENSE.minimap2.txt") -Force
-    }
 }
-Copy-Item $Mm2Exe -Destination (Join-Path $PkgBin "minimap2.exe") -Force
+
+Write-Host "[1b/5] Compiling native Win32 loading-bar launcher, CLI forwarder, and COM dialog helper..."
+$LauncherExe = Join-Path $VendorDir "CentAtom.exe"
+$CliFwdExe   = Join-Path $VendorDir "centatom-cli.exe"
+$WinDlgDll   = Join-Path $VendorBin "_win_dialogs.dll"
+
+$OldPath2 = $env:PATH
+$env:PATH = "$MingwBin;C:\msys64\usr\bin;$env:PATH"
+try {
+    & gcc -O2 -s -shared (Join-Path $ScriptDir "win_dialogs.c") -o $WinDlgDll -lole32 -luuid -lshell32 -luser32 -static-libgcc
+    if ($LASTEXITCODE -ne 0) { throw "Failed to compile _win_dialogs.dll" }
+
+    & gcc -O2 -s -municode -mwindows (Join-Path $ScriptDir "CentAtom_Launcher.c") -o $LauncherExe -lws2_32 -lgdi32 -luser32 -lshell32 -static-libgcc
+    if ($LASTEXITCODE -ne 0) { throw "Failed to compile CentAtom.exe splash launcher" }
+
+    & gcc -O2 -s -municode (Join-Path $ScriptDir "CentAtom_CLI_Forwarder.c") -o $CliFwdExe -luser32 -static-libgcc
+    if ($LASTEXITCODE -ne 0) { throw "Failed to compile centatom-cli.exe forwarder" }
+}
+finally {
+    $env:PATH = $OldPath2
+}
 Write-Host "Bundled minimap2 version:" (& $Mm2Exe --version)
 
-# 2. Build & install CentAtom (including compiled C _fast_kmer.pyd) + packaging deps (including psutil & Pillow)
+# 2. Build & install CentAtom (compiled C _fast_kmer.pyd) + slim single-file PyInstaller engine
 Push-Location $RepoRoot
 try {
     Write-Host "[2/5] Installing CentAtom (with C extension), psutil, Pillow, and PyInstaller..."
     python -m pip install --upgrade pip wheel setuptools pyinstaller Pillow psutil
     python -m pip install .
 
-    Write-Host "[3/5] Building windowless CentAtom.exe + console centatom-cli.exe via PyInstaller..."
+    Write-Host "[3/5] Building slim single-file centatom-engine.exe via PyInstaller..."
+    if (Test-Path $DistDir) { Remove-Item -Recurse -Force $DistDir }
     python -m PyInstaller "packaging\windows\CentAtom.spec" --noconfirm --clean
+
+    $EngineBuilt = Join-Path $DistDir "centatom-engine.exe"
+    if (-not (Test-Path $EngineBuilt)) { throw "centatom-engine.exe was not produced by PyInstaller!" }
 
     $BundleDir = Join-Path $DistDir "CentAtom"
     $BundleBin = Join-Path $BundleDir "bin"
     New-Item -ItemType Directory -Force -Path $BundleBin | Out-Null
+
+    Move-Item $EngineBuilt -Destination (Join-Path $BundleBin "centatom-engine.exe") -Force
     Copy-Item $Mm2Exe -Destination (Join-Path $BundleBin "minimap2.exe") -Force
-    Copy-Item (Join-Path $ScriptDir "Start_CentAtom_GUI.bat") -Destination $BundleDir -Force
+    Copy-Item $WinDlgDll -Destination (Join-Path $BundleBin "_win_dialogs.dll") -Force
+    Copy-Item $LauncherExe -Destination (Join-Path $BundleDir "CentAtom.exe") -Force
+    Copy-Item $CliFwdExe -Destination (Join-Path $BundleDir "centatom-cli.exe") -Force
     Copy-Item (Join-Path $ScriptDir "README_Windows_Portable.txt") -Destination $BundleDir -Force
 
-    # 4. Smoke-test BOTH centatom-cli.exe AND live windowless CentAtom.exe GUI HTTP server (/api/system, /api/run, /api/status)!
-    Write-Host "[4/5] Smoke-testing centatom-cli.exe AND windowless CentAtom.exe GUI server..."
+    $AllFiles = Get-ChildItem -Path $BundleDir -Recurse -File
+    $TotalBytes = ($AllFiles | Measure-Object -Property Length -Sum).Sum
+    $TotalMB = [math]::Round($TotalBytes / 1MB, 2)
+    Write-Host ("=== UNZIPPED BUNDLE STATS: {0} files, {1} MB total ===" -f $AllFiles.Count, $TotalMB)
+    $AllFiles | ForEach-Object {
+        Write-Host ("  - {0}: {1} MB" -f $_.FullName.Substring($BundleDir.Length + 1), [math]::Round($_.Length / 1MB, 3))
+    }
+
+    # 4. Smoke-test centatom-cli.exe + live CentAtom.exe cross-species pipeline (verifies C k-mer + _numerics + standalone emd_wrap!)
+    Write-Host "[4/5] Smoke-testing centatom-cli.exe AND live CentAtom.exe cross-species pipeline..."
     $CliExe = Join-Path $BundleDir "centatom-cli.exe"
     $GuiExe = Join-Path $BundleDir "CentAtom.exe"
     $ErrorActionPreference = "Continue"
@@ -80,47 +118,55 @@ try {
 
     $SmokeOut = Join-Path $env:TEMP "centatom_win_gui_smoke"
     if (Test-Path $SmokeOut) { Remove-Item -Recurse -Force $SmokeOut }
-    $DemoFa = Join-Path $BundleDir "_internal\examples\quickstart\data\accA_Chr1.fa.gz"
-    if (-not (Test-Path $DemoFa)) {
-        $DemoFa = Join-Path $RepoRoot "examples\quickstart\data\accA_Chr1.fa.gz"
-    }
+    $DemoFaA = Join-Path $RepoRoot "examples\quickstart\data\accA_Chr1.fa.gz"
+    $DemoFaB = Join-Path $RepoRoot "examples\quickstart\data\accB_Chr1.fa.gz"
 
     $GuiPort = 18947
     $GuiProc = Start-Process -FilePath $GuiExe -ArgumentList @("gui", "--port", "$GuiPort", "--no-browser") -PassThru
     try {
-        Start-Sleep -Seconds 3
-        $SysInfo = Invoke-RestMethod -Uri "http://127.0.0.1:$GuiPort/api/system" -Method Get -TimeoutSec 5
+        $SysInfo = $null
+        for ($w = 0; $w -lt 40; $w++) {
+            Start-Sleep -Milliseconds 400
+            try {
+                $SysInfo = Invoke-RestMethod -Uri "http://127.0.0.1:$GuiPort/api/system" -Method Get -TimeoutSec 3
+                if ($SysInfo) { break }
+            } catch {}
+        }
+        if (-not $SysInfo) { throw "Timed out waiting for single-file CentAtom engine HTTP server!" }
         Write-Host "GUI /api/system verified: version=$($SysInfo.version), minimap2_ready=$($SysInfo.minimap2_ready), fast_kmer=$($SysInfo.fast_kmer)"
-        if (-not $SysInfo.minimap2_ready) { throw "Bundled minimap2.exe not detected by CentAtom.exe GUI!" }
+        if (-not $SysInfo.minimap2_ready) { throw "Bundled minimap2.exe not detected by CentAtom.exe!" }
+        if (-not $SysInfo.fast_kmer) { throw "Compiled C _fast_kmer extension not loaded!" }
 
         $RunBody = @{
-            mode = "single"
+            mode = "cross"
             threads = 2
-            fasta = $DemoFa
+            fastas = @($DemoFaA, $DemoFaB)
+            ref_fasta = $DemoFaA
             outdir = $SmokeOut
         } | ConvertTo-Json
         $RunRes = Invoke-RestMethod -Uri "http://127.0.0.1:$GuiPort/api/run" -Method Post -ContentType "application/json" -Body $RunBody -TimeoutSec 5
         if (-not $RunRes.started) { throw "GUI /api/run failed to start!" }
 
         $Done = $false
-        for ($k = 0; $k -lt 60; $k++) {
+        for ($k = 0; $k -lt 80; $k++) {
             Start-Sleep -Milliseconds 500
             $St = Invoke-RestMethod -Uri "http://127.0.0.1:$GuiPort/api/status" -Method Get -TimeoutSec 5
             if (-not $St.running) {
-                if ($St.error) { throw "GUI pipeline run failed: $($St.error)" }
+                if ($St.error) { throw "GUI cross-species pipeline run failed: $($St.error)" }
                 if ($St.overall_pct -eq 100) {
                     $Done = $true
                     break
                 }
             }
         }
-        if (-not $Done) { throw "GUI pipeline smoke test timed out!" }
-        Write-Host "GUI live /api/run -> 100% verified cleanly on windowless CentAtom.exe!"
+        if (-not $Done) { throw "GUI cross-species smoke test timed out!" }
+        Write-Host "GUI live cross-species /api/run -> 100% verified cleanly on slim single-file engine!"
     }
     finally {
         if ($GuiProc -and -not $GuiProc.HasExited) {
             Stop-Process -Id $GuiProc.Id -Force -ErrorAction SilentlyContinue
         }
+        Get-Process -Name "centatom-engine" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     }
 
     # 5. Create portable ZIP archive
@@ -129,7 +175,8 @@ try {
     if (Test-Path $ZipOut) { Remove-Item -Force $ZipOut }
     Write-Host "[5/5] Creating $ZipOut ..."
     Compress-Archive -Path "$BundleDir\*" -DestinationPath $ZipOut -CompressionLevel Optimal
-    Write-Host "SUCCESS! Portable Windows package created at: $ZipOut"
+    $ZipMB = [math]::Round((Get-Item $ZipOut).Length / 1MB, 2)
+    Write-Host ("SUCCESS! Portable Windows ZIP created: {0} ({1} MB; unzipped {2} MB)" -f $ZipOut, $ZipMB, $TotalMB)
 }
 finally {
     Pop-Location

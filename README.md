@@ -48,9 +48,9 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
 ### Method 1: Windows Zero-Install Portable `.ZIP` (Double-Click GUI + `CMD` CLI)
 
 1. Download **`CentAtom-v1.0.0-Windows-x64-Portable.zip`** from [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest).
-2. Extract the entire archive to any local folder (e.g. `D:\CentAtom`).
-3. **To use the Graphical Interface**: Double-click **`CentAtom.exe`** (or `Start_CentAtom_GUI.bat`).
-4. **To use in Windows `CMD` or PowerShell**: Open `cmd.exe` in that folder and run `CentAtom.exe --help` (bundled `bin\minimap2.exe` is detected automatically).
+2. Extract the entire archive to any local folder (e.g. `D:\CentAtom` — ultra-lightweight ~30 MB unzipped).
+3. **To use the Graphical Interface**: Double-click **`CentAtom.exe`** (an instant progress-bar splash screen appears while the single-file engine initializes, with zero black console window).
+4. **To use in Windows `CMD` or PowerShell**: Open `cmd.exe` in that folder and run `centatom-cli.exe --help` (bundled `bin\minimap2.exe` is detected automatically).
 
 ### Method 2: `git clone` + Conda / Mamba (Recommended for Linux / macOS / HPC)
 

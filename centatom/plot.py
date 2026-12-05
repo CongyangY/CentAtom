@@ -12,9 +12,13 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 import numpy as np
-from scipy.cluster.hierarchy import dendrogram, linkage
-from scipy.spatial.distance import squareform
-from scipy.stats import wilcoxon
+
+try:
+    from scipy.cluster.hierarchy import dendrogram, linkage
+    from scipy.spatial.distance import squareform
+    from scipy.stats import wilcoxon
+except ImportError:
+    from ._numerics import dendrogram, linkage, squareform, wilcoxon
 
 from .io_utils import read_tsv, write_tsv
 
