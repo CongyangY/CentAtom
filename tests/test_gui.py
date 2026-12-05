@@ -51,9 +51,18 @@ def test_frozen_exe_with_no_args_launches_gui(monkeypatch):
 
 
 def test_svg_exports_to_editable_svg_pdf_png_tiff_and_xlsx(tmp_path):
-    sample_svg = """
+    import base64
+    import io
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    buf = io.BytesIO()
+    plt.imsave(buf, np.zeros((4, 4, 4), dtype=np.uint8), format="png")
+    tiny_png_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    sample_svg = f"""
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 320">
       <rect x="70" y="54" width="560" height="196" fill="#f8fafc" stroke="#334155" stroke-width="1.2"/>
+      <image x="80" y="60" width="240" height="100" preserveAspectRatio="none" href="data:image/png;base64,{tiny_png_b64}"/>
       <path d="M 75 245 Q 275 72 620 242" fill="none" stroke="#1d4ed8" stroke-width="2.4"/>
       <g transform="translate(295, 78)">
         <rect x="0" y="-14" width="186" height="26" rx="4" fill="#ffffff" stroke="#1d4ed8"/>
@@ -202,8 +211,8 @@ def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
     assert p2["n_samples"] == 1
     assert [d["chrom"] for d in p2["dual_scan_list"]] == ["Chr1", "Chr2"]
     assert [d["chrom"] for d in p2["locus_portrait_list"]] == ["Chr1", "Chr2"]
-    assert p2["locus_portrait_list"][0]["selfsim_n"] == 108
-    assert len(p2["locus_portrait_list"][0]["selfsim_spans"]) > 0
+    assert p2["locus_portrait_list"][0]["selfsim_n"] == 240
+    assert len(p2["locus_portrait_list"][0]["selfsim_b64"]) > 0
     assert [d["chrom"] for d in p2["spacing_list"]] == ["ALL", "Chr1", "Chr2"]
     assert [d["chrom"] for d in p2["barcode_detail_list"]] == ["Chr1", "Chr2"]
     assert p2["barcode_detail_list"][0]["segments"][-1]["u1"] > 0.90

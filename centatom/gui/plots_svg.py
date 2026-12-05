@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections import Counter, defaultdict
 import io
 import json
@@ -308,6 +309,32 @@ def render_svg_to_format(svg_markup: str, fmt: str, dpi: int = 300) -> bytes:
                     )
                     ax.add_patch(patch)
 
+            elif tag == "image":
+                href = (
+                    node.attrib.get("href")
+                    or node.attrib.get("{http://www.w3.org/1999/xlink}href")
+                    or ""
+                )
+                if href.startswith("data:image/png;base64,"):
+                    x = _safe_float(node.attrib.get("x"), 0.0) + nx
+                    y_top = _safe_float(node.attrib.get("y"), 0.0) + ny
+                    w = _safe_float(node.attrib.get("width"), 0.0)
+                    h = _safe_float(node.attrib.get("height"), 0.0)
+                    y_bot = vb_h - (y_top + h)
+                    try:
+                        raw_png = base64.b64decode(href.split(",", 1)[1])
+                        img_arr = plt.imread(io.BytesIO(raw_png), format="png")
+                        ax.imshow(
+                            img_arr,
+                            extent=(x, x + w, y_bot, y_bot + h),
+                            aspect="auto",
+                            interpolation="nearest",
+                        )
+                        ax.set_xlim(0.0, vb_w)
+                        ax.set_ylim(0.0, vb_h)
+                    except Exception:
+                        pass
+
             elif tag == "text":
                 content = "".join(node.itertext())
                 if content:
@@ -439,7 +466,7 @@ def write_summary_xlsx(rows: list[dict], xlsx_path: Path) -> Path:
     return xlsx_path
 
 
-CACHE_SCHEMA_VER = 2
+CACHE_SCHEMA_VER = 3
 
 
 def _weighted_quantiles(vals: list[float] | np.ndarray, weights: list[float] | np.ndarray, qs=(0.25, 0.50, 0.75)):
@@ -519,23 +546,23 @@ def _compute_12mer_spacing_spectrum(lib_fasta: Path, max_lag: int = 400):
     return lags, norm_vals, dom_lag, dimer_lag
 
 
-def _compute_selfsim_right_triangle(seq: bytes, n_bins: int = 108) -> tuple[float, list[list[int]]]:
-    """Compute high-resolution 108x108 TF-IDF k-mer cosine self-similarity right-triangle RLE spans (Manuscript Fig. 1D)."""
+def _compute_selfsim_upper_b64(seq: bytes, n_bins: int = 240) -> tuple[float, int, str]:
+    """Compute ultra-fine 240x240 TF-IDF cosine self-similarity upper triangle (exact Manuscript Fig. 1D algorithm)."""
     L = len(seq)
-    if L < n_bins * 25:
-        return 0.28, []
+    win_kb = max(1, int(round(L / max(1, n_bins) / 1000.0)))
+    if L < n_bins * 20:
+        return 0.28, win_kb, ""
     edges = np.linspace(0, L, n_bins + 1, dtype=int)
-    sample_rate = 16 if L <= 8_000_000 else 32
+    sample_rate = 16 if L <= 10_000_000 else 32
     mat = tfidf_matrix((seq[edges[b]:edges[b + 1]] for b in range(n_bins)), sample_rate=sample_rate)
     S = (mat @ mat.T).toarray()
     np.fill_diagonal(S, 0.0)
     pos = S[np.triu_indices(n_bins, k=1)]
-    pos_nz = pos[pos > 1e-4]
-    vmax = float(np.quantile(pos_nz, 0.985)) if pos_nz.size >= 8 else (float(pos.max()) if pos.size else 0.28)
+    vmax = float(np.quantile(pos, 0.985)) if pos.size and pos.max() > 0 else 0.28
     vmax = max(vmax, 0.04)
-    vmin = float(np.quantile(pos, 0.20)) if pos.size else 0.0
+    vmin = float(np.quantile(pos, 0.25)) if pos.size else 0.0
 
-    # Fill diagonal smoothly from immediate off-diagonal repeat neighborhood so single-copy arms stay white
+    # Match Fig. 1D diagonal treatment: diagonal reflects local array self-similarity while single-copy arms stay 0
     for idx in range(n_bins):
         nb_vals = []
         if idx > 0:
@@ -544,28 +571,16 @@ def _compute_selfsim_right_triangle(seq: bytes, n_bins: int = 108) -> tuple[floa
             nb_vals.append(S[idx, idx + 1])
         S[idx, idx] = max(nb_vals) if nb_vals else 0.0
 
-    # Encode lower-left right triangle (0 <= j <= i < n_bins) into 32 quantized color levels with horizontal run-length merging
-    spans: list[list[int]] = []
-    denom = max(vmax - vmin * 0.5, 1e-5)
-    for i in range(n_bins):
-        row_vals = S[i, :i + 1]
-        levels = np.clip(np.rint(((row_vals - vmin * 0.5) / denom) * 32.0), 0, 32).astype(int)
-        j = 0
-        while j <= i:
-            lv = int(levels[j])
-            if lv <= 1:
-                j += 1
-                continue
-            j_end = j + 1
-            while j_end <= i and int(levels[j_end]) == lv:
-                j_end += 1
-            spans.append([i, j, j_end, lv])
-            j = j_end
-    return round(vmax, 3), spans
+    tri = S[np.triu_indices(n_bins, k=0)]
+    denom = max(vmax - vmin, 1e-5)
+    scaled = np.clip(np.rint(((tri - vmin) / denom) * 254.0) + 1.0, 1.0, 255.0)
+    u8 = np.where(tri <= vmin * 0.6, 0, scaled).astype(np.uint8)
+    b64 = base64.b64encode(u8.tobytes()).decode("ascii")
+    return round(vmax, 2), win_kb, b64
 
 
-def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsim_bins: int = 108) -> dict:
-    """Compute and cache per-locus 108x108 TF-IDF self-similarity matrices + 1-bp monomer spectra once per run."""
+def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsim_bins: int = 240) -> dict:
+    """Compute and cache per-locus 240x240 TF-IDF self-similarity matrices + 1-bp monomer spectra once per run."""
     cache_path = outdir / "refine" / "studio_locus_cache.json"
     expected_keys = [f"{r['sample']}/{r['chrom']}" for r in refine_rows[:24]]
     if cache_path.is_file():
@@ -591,9 +606,9 @@ def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsi
         c0 = _safe_int(r.get("refined_start0"), s0)
         c1 = _safe_int(r.get("refined_end0"), s1)
         core_len = max(1, c1 - c0)
-        flank = min(max(80_000, int(0.32 * core_len)), max(0, (s1 - s0 - core_len) // 2))
-        if c0 - s0 > 15_000 or s1 - c1 > 15_000:
-            flank = max(flank, min(350_000, int(0.30 * core_len)))
+        # Symmetric ~45% pericentromeric flanks on each side (matching Manuscript Fig. 1D proportions)
+        avail_flank = max(0, max(c0 - s0, s1 - c1))
+        flank = min(avail_flank, max(250_000, min(4_500_000, int(0.45 * core_len))))
         w0 = max(s0, c0 - flank)
         w1 = min(s1, c1 + flank) if s1 > w0 else c1
         fasta_p = Path(r["fasta_path"])
@@ -616,7 +631,7 @@ def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsi
             for src, win_seq in load_sequences(win_sources):
                 key_str = f"{src.sample}/{src.chrom}"
                 w0, w1, c0, c1 = meta_by_key[key_str]
-                vmax_s, spans_s = _compute_selfsim_right_triangle(win_seq, n_bins=n_selfsim_bins)
+                vmax_s, win_kb, b64_s = _compute_selfsim_upper_b64(win_seq, n_bins=n_selfsim_bins)
                 rel_c0 = max(0, c0 - w0)
                 rel_c1 = min(len(win_seq), c1 - w0)
                 core_seq = win_seq[rel_c0:rel_c1]
@@ -635,8 +650,9 @@ def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsi
                     "win_start0": w0,
                     "win_end0": w1,
                     "n_bins": n_selfsim_bins,
+                    "win_kb": win_kb,
                     "selfsim_vmax": vmax_s,
-                    "selfsim_spans": spans_s,
+                    "selfsim_b64": b64_s,
                     "spacing": {
                         "lags": lags,
                         "density": dens,
@@ -699,15 +715,17 @@ def _rank_clusters(atoms: list[dict]) -> tuple[dict[str, int], list[dict]]:
         rank_map[cls] = slot
         if idx < 2:
             fam = fam_by_cls[cls].most_common(1)[0][0] if fam_by_cls[cls] else ""
-            lbl = f"{cls} ({fam})" if fam else cls.replace("SAT_C_", "SAT subfamily ")
-            legend_items.append({"slot": slot, "label": lbl[:28], "bp": bp_val})
+            short_cls = cls.replace("SAT_C_", "SAT ").replace("REP_C_", "REP ")
+            lbl = f"{short_cls} ({fam[:11]})" if fam else cls.replace("SAT_C_", "SAT subfamily ")
+            legend_items.append({"slot": slot, "label": lbl[:22], "bp": bp_val})
     for idx, (cls, bp_val) in enumerate(rep_bp.most_common()):
         slot = 3 if idx == 0 else (4 if idx == 1 else 5)
         rank_map[cls] = slot
         if idx < 2:
             fam = fam_by_cls[cls].most_common(1)[0][0] if fam_by_cls[cls] else ""
-            lbl = f"{cls} ({fam})" if fam else cls.replace("REP_C_", "Retro-TE ")
-            legend_items.append({"slot": slot, "label": lbl[:28], "bp": bp_val})
+            short_cls = cls.replace("REP_C_", "REP ").replace("SAT_C_", "SAT ")
+            lbl = f"{short_cls} ({fam[:11]})" if fam else cls.replace("REP_C_", "Retro-TE ")
+            legend_items.append({"slot": slot, "label": lbl[:22], "bp": bp_val})
     return rank_map, legend_items
 
 
@@ -1118,8 +1136,8 @@ def build_studio_payload(outdir: Path) -> dict:
         except OSError:
             pass
 
-    # Sequence-derived cache (108x108 TF-IDF right-triangle matrices + 1-bp monomer spectra)
-    seq_cache = _ensure_locus_sequence_cache(outdir, refine_rows, n_selfsim_bins=108)
+    # Sequence-derived cache (240x240 TF-IDF self-similarity matrices + 1-bp monomer spectra)
+    seq_cache = _ensure_locus_sequence_cache(outdir, refine_rows, n_selfsim_bins=240)
     cached_loci = seq_cache.get("loci", {})
 
     # 2. Figure 1: Dual-Signal Whole-Chromosome Scan (Manuscript Fig. 1B, C fine resolution)
@@ -1336,10 +1354,24 @@ def build_studio_payload(outdir: Path) -> dict:
         core_u1 = round(min(1.0, (c1 - w0) / win_span), 4)
 
         # Panel B (Fig. 1E): Fine raw score + 3-segment changepoint step fit across [w0, w1]
-        prof = [
-            p for p in (fine_by_key.get(k0) or coarse_by_key.get(k0) or [])
+        fine_prof = [
+            p for p in (fine_by_key.get(k0) or [])
             if _safe_int(p["end0"]) >= w0 and _safe_int(p["start0"]) <= w1
         ]
+        coarse_prof = [
+            p for p in (coarse_by_key.get(k0) or [])
+            if _safe_int(p["end0"]) >= w0 and _safe_int(p["start0"]) <= w1
+        ]
+        if fine_prof and coarse_prof:
+            f_lo = min(_safe_int(p["start0"]) for p in fine_prof)
+            f_hi = max(_safe_int(p["end0"]) for p in fine_prof)
+            prof = (
+                [p for p in coarse_prof if _safe_int(p["end0"]) < f_lo]
+                + fine_prof
+                + [p for p in coarse_prof if _safe_int(p["start0"]) > f_hi]
+            )
+        else:
+            prof = fine_prof or coarse_prof
         score_pts = []
         fit_pts = []
         sc_min, sc_max = 0.0, 1.0
@@ -1363,6 +1395,12 @@ def build_studio_payload(outdir: Path) -> dict:
                 u = min(1.0, max(0.0, (mid_bp - w0) / win_span))
                 score_pts.append([round(u, 4), round((rv - sc_min) / rng_sc, 4)])
                 fit_pts.append([round(u, 4), round((fv - sc_min) / rng_sc, 4)])
+            if score_pts and score_pts[0][0] > 0.02:
+                score_pts.insert(0, [0.0, score_pts[0][1]])
+                fit_pts.insert(0, [0.0, fit_pts[0][1]])
+            if score_pts and score_pts[-1][0] < 0.98:
+                score_pts.append([1.0, score_pts[-1][1]])
+                fit_pts.append([1.0, fit_pts[-1][1]])
 
         # Panel C (Fig. 1F): Zoomed 360-column subfamily repeat barcode across [c0, c1]
         atoms_k = per_core_atoms.get(k0, [])
@@ -1415,9 +1453,10 @@ def build_studio_payload(outdir: Path) -> dict:
             "core_u1": core_u1,
             "mode": ref_r.get("selected_mode", "auto"),
             "snr": round(_safe_float(ref_r.get("snr"), 0.0), 2),
-            "selfsim_n": loc_cache.get("n_bins", 108),
+            "selfsim_n": loc_cache.get("n_bins", 240),
+            "win_kb": loc_cache.get("win_kb", 20),
             "selfsim_vmax": loc_cache.get("selfsim_vmax", 0.28),
-            "selfsim_spans": loc_cache.get("selfsim_spans", []),
+            "selfsim_b64": loc_cache.get("selfsim_b64", ""),
             "score_pts": score_pts,
             "fit_pts": fit_pts,
             "score_min": round(sc_min, 2),

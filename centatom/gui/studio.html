@@ -660,7 +660,7 @@
 
     const FIGURES = [
       { id: "dual_scan", stepUnlock: 1, crossOnly: false, vbH: 284, title_en: "Figure 1 · Whole-Chromosome Dual-Signal Localization Scan", title_zh: "图 1 · 全染色体双信号着丝粒定位扫描图", guide_en: "Matches Manuscript Fig. 1B–C: Fine gray trace shows raw 15-mer redundancy across the uncropped chromosome. Colored curve shows CentAtom's centromere-specific signal (monomer-gated in satellite mode; local contrast in retrotransposon mode), and dashed lines mark the refined centromere boundaries.", guide_zh: "对应论文主图 Fig. 1B–C：浅灰细线展示整条未裁剪染色体的原始 15-mer 冗余度；彩色主曲线展示 CentAtom 着丝粒特异信号（卫星模式为单体门控得分，逆转座子模式为局部自相似对比度），黄色高亮区与虚线标示自动精修的物理边界。" },
-      { id: "locus_portrait", stepUnlock: 2, crossOnly: false, vbH: 438, title_en: "Figure 2 · Single-Chromosome Right-Triangle Self-Similarity & Locus Portrait", title_zh: "图 2 · 单染色体直角三角自相似热图与四轨精细画像", guide_en: "Matches Manuscript Fig. 1D–G with a high-definition 108×108 right-triangle matrix: (A) TF-IDF k-mer cosine self-similarity right-triangle heatmap (flanking single-copy arms stay clean white; centromere arrays form fine-grained diagonal blocks with crosshair interruptions at retrotransposons); (B) Raw window score + 3-segment changepoint step fit; (C) Zoomed 360-bin subfamily repeat barcode; (D) Individual repeat atom scatter + running median & interquartile (25%–75%) dJC ribbon.", guide_zh: "对应论文主图 Fig. 1D–G（采用 108×108 高清直角三角热图）：(A) TF-IDF k-mer 余弦自相似直角三角热图（两侧单拷贝染色体臂保持纯净白底，着丝粒串联阵列呈细腻深色三角块，嵌套逆转座子插入处自然显现浅色十字细纹）；(B) 原始窗口得分与三段变点台阶拟合曲线；(C) 放大至核心区的 360 列亚家族重复条形码；(D) 单个重复单元散点云 + 加权中位数曲线及四分位距（IQR）阴影带。" },
+      { id: "locus_portrait", stepUnlock: 2, crossOnly: false, vbH: 438, title_en: "Figure 2 · Single-Locus k-mer Self-Similarity & Structural Portrait", title_zh: "图 2 · 单染色体 45° 三角自相似热图与四轨精细画像", guide_en: "Exact Manuscript Fig. 1D–G style: (A) High-definition 240×240 45°-rotated triangular TF-IDF k-mer self-similarity heatmap (Y-axis shows Lag in Mb; diagonal cross-stripes reveal tandem HOR arrays and retrotransposon interruptions while flanking arms stay clean white); (B) Raw window score + 3-segment changepoint step fit; (C) Zoomed 360-bin subfamily repeat barcode; (D) Individual repeat atom scatter + running median & interquartile (25%–75%) dJC ribbon.", guide_zh: "完全复刻论文主图 Fig. 1D–G：(A) 240×240 高分辨率 45° 旋转等腰直角三角自相似热图（纵轴为物理间距 Lag Mb，内部斜向交叉细纹精细刻画串联阵列与逆转座子穿插，两侧基因臂保持纯白）；(B) 原始窗口得分与三段变点台阶拟合；(C) 核心区 360 列亚家族条形码；(D) 单重复单元散点云 + 加权中位线及四分位距（IQR）阴影带。" },
       { id: "spacing_spec", stepUnlock: 2, crossOnly: false, vbH: 276, title_en: "Figure 3 · Canonical 12-mer Monomer Periodicity Spectrum", title_zh: "图 3 · 规范 12-mer 串联单体周期谱", guide_en: "Matches Manuscript Fig. S1B: Plots 1-bp resolution canonical 12-mer 1st+2nd neighbor self-spacings (50–400 bp). Sharp peaks pinpoint the de novo tandem monomer unit length (e.g., 178 bp CEN180, 155 bp CentO) and dimeric harmonics.", guide_zh: "对应论文 Fig. S1B：以 1 bp 分辨率统计着丝粒内部相同 12-mer 近邻间距分布。尖锐窄峰直接给出从头识别的串联卫星单体长度（如拟南芥 178 bp）及二聚体倍频峰；纯逆转座子着丝粒呈低平基线。" },
       { id: "barcodes", stepUnlock: 3, crossOnly: false, vbH: 306, title_en: "Figure 4 · Non-Overlapping Physical Repeat Architecture", title_zh: "图 4 · 碱基级零重叠重复序列物理架构图", guide_en: "Matches Manuscript Fig. 3A–B & centatom plot Fig. 4: Shows 340-column physical repeat architecture to scale across all chromosomes, or switch to an individual chromosome to inspect its mean dJC strip and per-subfamily spatial tracks.", guide_zh: "对应论文主图 Fig. 3A–B 与 centatom plot 图 4：在「全部染色体」视图下按统一物理比例尺对比各染色体亚家族结构及逆转座子含量；切换单条染色体可查看局部散度热图条带及各重复簇独立轨道。" },
       { id: "div_hist", stepUnlock: 3, crossOnly: false, vbH: 304, title_en: "Figure 5 · Repeat Divergence & Recent-Burst Landscape", title_zh: "图 5 · 重复序列物理散度与近期扩增景观图", guide_en: "Matches centatom plot Fig. 1 & Fig. S1C: (A) 28-bin unnormalized physical repeat mass spectrum across Jukes–Cantor divergence (dJC), highlighting recent expansion/homogenization at dJC ≤ 0.03; (B) Per-chromosome young fraction (≤0.03), median dJC, and dominant repeat cluster.", guide_zh: "对应 centatom plot 主图 1 与 Fig. S1C：(A) 28 个精细散度区间的真实物理碱基质量堆叠谱（浅绿阴影标示 dJC ≤ 0.03 年轻扩增/同质化区间）；(B) 各染色体年轻序列占比（%）、中位 dJC 与主导重复簇汇总。" },
@@ -1392,15 +1392,198 @@
       return `#${toHex(r1 + (r2 - r1) * clampT)}${toHex(g1 + (g2 - g1) * clampT)}${toHex(b1 + (b2 - b1) * clampT)}`;
     }
 
-    // Exact 6-stop Manuscript SIM_CMAP ramp modulated by active journal palette
-    function simRamp(val, pal) {
+    // Exact 6-stop Manuscript SIM_CMAP (#FFFFFF -> #F5F7FA -> #D6E4F0 -> #6BAED6 -> #2171B5 -> #08306B)
+    function parseHexRgb(hexStr) {
+      const s = (hexStr || "#2171b5").replace("#", "");
+      const full = s.length === 3 ? s.split("").map(c => c + c).join("") : s;
+      return [parseInt(full.slice(0, 2), 16) || 0, parseInt(full.slice(2, 4), 16) || 0, parseInt(full.slice(4, 6), 16) || 0];
+    }
+
+    function simRampRgb(val, pal, palKey) {
       const v = Math.max(0, Math.min(1, val || 0));
-      if (v <= 0.03) return "#ffffff";
-      if (v < 0.14) return lerpHex("#ffffff", "#eef3f8", (v - 0.03) / 0.11);
-      if (v < 0.35) return lerpHex("#eef3f8", lerpHex("#ffffff", pal.sat2, 0.55), (v - 0.14) / 0.21);
-      if (v < 0.62) return lerpHex(lerpHex("#ffffff", pal.sat2, 0.55), pal.sat2, (v - 0.35) / 0.27);
-      if (v < 0.84) return lerpHex(pal.sat2, pal.sat, (v - 0.62) / 0.22);
-      return lerpHex(pal.sat, pal.simDeep || "#08306b", (v - 0.84) / 0.16);
+      const stops = (palKey === "nar")
+        ? [[0.00, "#ffffff"], [0.10, "#f5f7fa"], [0.25, "#d6e4f0"], [0.50, "#6baed6"], [0.75, "#2171b5"], [1.00, "#08306b"]]
+        : [[0.00, "#ffffff"], [0.10, "#f5f7fa"], [0.28, lerpHex("#ffffff", pal.sat2, 0.36)], [0.54, pal.sat2], [0.78, pal.sat], [1.00, pal.simDeep || "#08306b"]];
+      for (let k = 0; k < stops.length - 1; k++) {
+        if (v <= stops[k + 1][0] + 1e-9) {
+          const t = (v - stops[k][0]) / Math.max(1e-6, stops[k + 1][0] - stops[k][0]);
+          const [r1, g1, b1] = parseHexRgb(stops[k][1]);
+          const [r2, g2, b2] = parseHexRgb(stops[k + 1][1]);
+          return [Math.round(r1 + (r2 - r1) * t), Math.round(g1 + (g2 - g1) * t), Math.round(b1 + (b2 - b1) * t)];
+        }
+      }
+      return parseHexRgb(stops[stops.length - 1][1]);
+    }
+
+    function simRamp(val, pal, palKey = "nar") {
+      const [r, g, b] = simRampRgb(val, pal, palKey);
+      return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`;
+    }
+
+    // Pure-JS lossless RGBA PNG encoder fallback (used when offscreen HTML5 Canvas is unavailable, e.g., headless tests)
+    let _crcTable = null;
+    function _crc32(bytes) {
+      if (!_crcTable) {
+        _crcTable = new Uint32Array(256);
+        for (let n = 0; n < 256; n++) {
+          let c = n;
+          for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+          _crcTable[n] = c >>> 0;
+        }
+      }
+      let c = 0xffffffff;
+      for (let i = 0; i < bytes.length; i++) c = _crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+      return (c ^ 0xffffffff) >>> 0;
+    }
+
+    function _encodePngFallback(w, h, rgba) {
+      const rowLen = w * 4 + 1;
+      const raw = new Uint8Array(rowLen * h);
+      for (let y = 0; y < h; y++) {
+        raw[y * rowLen] = 0;
+        raw.set(rgba.subarray(y * w * 4, (y + 1) * w * 4), y * rowLen + 1);
+      }
+      let s1 = 1, s2 = 0;
+      for (let i = 0; i < raw.length; i++) {
+        s1 = (s1 + raw[i]) % 65521;
+        s2 = (s2 + s1) % 65521;
+      }
+      const adler = ((s2 << 16) | s1) >>> 0;
+      const maxBlk = 65535;
+      const nBlk = Math.ceil(raw.length / maxBlk) || 1;
+      const zLen = 2 + nBlk * 5 + raw.length + 4;
+      const z = new Uint8Array(zLen);
+      z[0] = 0x78; z[1] = 0x01;
+      let zp = 2;
+      for (let b = 0; b < nBlk; b++) {
+        const off = b * maxBlk;
+        const len = Math.min(maxBlk, raw.length - off);
+        const nlen = (~len) & 0xffff;
+        z[zp++] = (b === nBlk - 1) ? 1 : 0;
+        z[zp++] = len & 0xff; z[zp++] = (len >>> 8) & 0xff;
+        z[zp++] = nlen & 0xff; z[zp++] = (nlen >>> 8) & 0xff;
+        z.set(raw.subarray(off, off + len), zp);
+        zp += len;
+      }
+      z[zp++] = (adler >>> 24) & 0xff; z[zp++] = (adler >>> 16) & 0xff; z[zp++] = (adler >>> 8) & 0xff; z[zp++] = adler & 0xff;
+
+      function chunk(typeStr, data) {
+        const out = new Uint8Array(12 + data.length);
+        const dv = new DataView(out.buffer);
+        dv.setUint32(0, data.length, false);
+        for (let i = 0; i < 4; i++) out[4 + i] = typeStr.charCodeAt(i);
+        out.set(data, 8);
+        dv.setUint32(8 + data.length, _crc32(out.subarray(4, 8 + data.length)), false);
+        return out;
+      }
+      const ihdr = new Uint8Array(13);
+      const idv = new DataView(ihdr.buffer);
+      idv.setUint32(0, w, false); idv.setUint32(4, h, false);
+      ihdr[8] = 8; ihdr[9] = 6;
+      const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+      const c1 = chunk("IHDR", ihdr), c2 = chunk("IDAT", z), c3 = chunk("IEND", new Uint8Array(0));
+      const all = new Uint8Array(sig.length + c1.length + c2.length + c3.length);
+      all.set(sig, 0); all.set(c1, sig.length); all.set(c2, sig.length + c1.length); all.set(c3, sig.length + c1.length + c2.length);
+      if (typeof Buffer !== "undefined") return "data:image/png;base64," + Buffer.from(all).toString("base64");
+      let bin = "";
+      for (let i = 0; i < all.length; i += 8192) bin += String.fromCharCode.apply(null, all.subarray(i, i + 8192));
+      return "data:image/png;base64," + btoa(bin);
+    }
+
+    const _triImgCache = {};
+    function buildFig1DTriangleDataUrl(lp, palKey, pal) {
+      const cacheKey = `${lp ? lp.key + ":" + (lp.selfsim_b64 || "").slice(0, 24) : "DEMO"}::${palKey}`;
+      if (_triImgCache[cacheKey]) return _triImgCache[cacheKey];
+
+      const N = (lp && lp.selfsim_n) ? lp.selfsim_n : 220;
+      let triU8 = null;
+      if (lp && lp.selfsim_b64) {
+        if (typeof atob === "function") {
+          const bin = atob(lp.selfsim_b64);
+          triU8 = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) triU8[i] = bin.charCodeAt(i);
+        } else if (typeof Buffer !== "undefined") {
+          triU8 = new Uint8Array(Buffer.from(lp.selfsim_b64, "base64"));
+        }
+      }
+      if (!triU8 || triU8.length !== (N * (N + 1)) / 2) {
+        triU8 = new Uint8Array((N * (N + 1)) / 2);
+        let p = 0;
+        for (let i = 0; i < N; i++) {
+          const ui = i / N;
+          for (let j = i; j < N; j++) {
+            const uj = j / N;
+            if (ui >= 0.24 && ui <= 0.76 && uj >= 0.24 && uj <= 0.76) {
+              const te = (Math.abs(ui - 0.44) < 0.012 || Math.abs(uj - 0.44) < 0.012 || Math.abs(ui - 0.61) < 0.010 || Math.abs(uj - 0.61) < 0.010);
+              const centerBoost = 1.0 - 0.55 * Math.abs(0.5 * (ui + uj) - 0.50);
+              const lagDecay = 1.0 - 0.42 * ((uj - ui) / 0.52);
+              const wave = 0.72 + 0.28 * Math.cos((i * 11 - j * 7) * 0.35);
+              const v = te ? 0.08 : Math.max(0, Math.min(1, wave * centerBoost * lagDecay));
+              triU8[p] = Math.round(v * 255);
+            }
+            p++;
+          }
+        }
+      }
+
+      // Precompute 256-entry RGB lookup table
+      const lutR = new Uint8Array(256), lutG = new Uint8Array(256), lutB = new Uint8Array(256);
+      lutR[0] = 255; lutG[0] = 255; lutB[0] = 255;
+      for (let k = 1; k < 256; k++) {
+        const [r, g, b] = simRampRgb(k / 255, pal, palKey);
+        lutR[k] = r; lutG[k] = g; lutB[k] = b;
+      }
+
+      // Render 45-degree rotated upper-triangular dot-plot at 1200 x 332 (exact Fig. 1D geometry!)
+      const PW = 1200, PH = 332;
+      const rgba = new Uint8Array(PW * PH * 4);
+      for (let py = 0; py < PH; py++) {
+        const ulag = (PH - 0.5 - py) / PH; // 0 at bottom (Lag=0), 1 at top apex (Lag=L/2)
+        const halfLag = 0.5 * ulag;
+        const rowOff = py * PW * 4;
+        for (let px = 0; px < PW; px++) {
+          const ux = (px + 0.5) / PW;
+          const ui = ux - halfLag;
+          const uj = ux + halfLag;
+          const o = rowOff + (px << 2);
+          if (ui >= 0.0 && uj <= 1.0) {
+            const bi = Math.min(N - 1, (ui * N) | 0);
+            const bj = Math.min(N - 1, Math.max(bi, (uj * N) | 0));
+            const idx = bi * N - ((bi * (bi - 1)) >> 1) + (bj - bi);
+            const lv = triU8[idx];
+            rgba[o] = lutR[lv];
+            rgba[o + 1] = lutG[lv];
+            rgba[o + 2] = lutB[lv];
+            rgba[o + 3] = 255;
+          } else {
+            rgba[o] = 255;
+            rgba[o + 1] = 255;
+            rgba[o + 2] = 255;
+            rgba[o + 3] = 0;
+          }
+        }
+      }
+
+      let dataUrl = "";
+      try {
+        if (typeof document !== "undefined" && document.createElement) {
+          const cv = document.createElement("canvas");
+          if (cv && cv.getContext) {
+            cv.width = PW;
+            cv.height = PH;
+            const ctx = cv.getContext("2d");
+            if (ctx && ctx.createImageData) {
+              const imgData = ctx.createImageData(PW, PH);
+              imgData.data.set(rgba);
+              ctx.putImageData(imgData, 0, 0);
+              dataUrl = cv.toDataURL("image/png");
+            }
+          }
+        }
+      } catch (_) {}
+      if (!dataUrl) dataUrl = _encodePngFallback(PW, PH, rgba);
+      _triImgCache[cacheKey] = dataUrl;
+      return dataUrl;
     }
 
     function slotColor(slot, pal) {
@@ -1529,77 +1712,50 @@
           `)}
         `;
       } else if (plotId === "locus_portrait") {
-        // Matches Manuscript Fig. 1D-G with a High-Definition 108x108 Right-Triangle Self-Similarity Matrix!
+        // Exact Manuscript Fig. 1D-G (240x240 45-degree rotated triangular self-similarity heatmap + Lag Mb axis!)
+        const palKey = perPlotPalette[plotId] || globalPalette || "nar";
         const lpList = liveData?.locus_portrait_list;
         const lp = (lpList && lpList.length)
           ? lpList[Math.min(selectedLocusIdx.locus_portrait || 0, lpList.length - 1)]
           : liveData?.locus_portrait;
 
-        const X0 = 82, X1 = 662, W = 580;
-        const Y_TRI0 = 36, Y_TRI1 = 194, H_TRI = 158;
-        const coreU0 = lp ? lp.core_u0 : 0.19;
-        const coreU1 = lp ? lp.core_u1 : 0.81;
+        const X0 = 64, X1 = 664, W = 600;
+        const Y_TRI0 = 24, Y_TRI1 = 190, H_TRI = 166;
+        const coreU0 = lp ? lp.core_u0 : 0.24;
+        const coreU1 = lp ? lp.core_u1 : 0.76;
         const cX0 = X0 + coreU0 * W;
         const cX1 = Math.max(cX0 + 8, X0 + coreU1 * W);
-        const cY0 = Y_TRI0 + coreU0 * H_TRI;
-        const cY1 = Y_TRI0 + coreU1 * H_TRI;
-        const wStartMb = lp ? lp.win_start_mb : 11.10;
-        const wEndMb = lp ? lp.win_end_mb : 15.18;
+        const wStartMb = lp ? lp.win_start_mb : 10.60;
+        const wEndMb = lp ? lp.win_end_mb : 15.68;
         const cStartMb = lp ? lp.start_mb : 11.83;
         const cEndMb = lp ? lp.end_mb : 14.45;
+        const winKb = lp?.win_kb || 20;
         const vmax = lp?.selfsim_vmax || 0.28;
+        const maxLagMb = Math.max(0.1, (wEndMb - wStartMb) * 0.5);
         const tDef = lp
-          ? `CentAtom single-locus output: ${lp.label} (${cStartMb}–${cEndMb} Mb, ${lp.core_mb} Mb core)`
-          : "CentAtom single-locus output: Col-CEN Chr5 (11.83–14.45 Mb, 2.62 Mb core)";
+          ? `CentAtom single-locus output: ${lp.label} (${winKb} kb k-mer self-similarity)`
+          : "CentAtom single-locus output: Col-CEN Chr5 (20 kb k-mer self-similarity)";
 
-        // Panel A: 108x108 Right-Triangle Self-Similarity Heatmap (Right angle at bottom-left (X0, Y_TRI1))
-        const N = lp?.selfsim_n || 108;
-        const bw = W / N;
-        const bh = H_TRI / N;
-        let triRects = "";
-        if (lp && lp.selfsim_spans && lp.selfsim_spans.length) {
-          lp.selfsim_spans.forEach(sp => {
-            const [ri, j0, j1, lv] = sp;
-            const rx = X0 + j0 * bw;
-            const ry = Y_TRI0 + ri * bh;
-            const rw = (j1 - j0) * bw + 0.28;
-            const rh = bh + 0.30;
-            triRects += `<rect x="${rx.toFixed(2)}" y="${ry.toFixed(2)}" width="${rw.toFixed(2)}" height="${rh.toFixed(2)}" fill="${simRamp(lv / 32, pal)}"/>`;
-          });
-        } else {
-          // High-resolution 96x96 preview right-triangle when no run loaded yet
-          const Np = 96, bwp = W / Np, bhp = H_TRI / Np;
-          for (let i = 0; i < Np; i++) {
-            const ui = i / Np;
-            if (ui < 0.19 || ui > 0.81) continue;
-            for (let j = 0; j <= i; j++) {
-              const uj = j / Np;
-              if (uj < 0.19 || uj > 0.81) continue;
-              const teGap = (Math.abs(ui - 0.43) < 0.015 || Math.abs(uj - 0.43) < 0.015 || Math.abs(ui - 0.64) < 0.012 || Math.abs(uj - 0.64) < 0.012);
-              const subMatch = ((ui < 0.52 && uj < 0.52) || (ui >= 0.52 && uj >= 0.52)) ? 1.0 : 0.48;
-              const distDecay = 1.0 - 0.28 * ((ui - uj) / 0.62);
-              const val = teGap ? 0.10 : Math.min(1.0, (0.68 + 0.25 * Math.cos((i * 7 + j * 5) * 0.4)) * subMatch * distDecay);
-              if (val > 0.08) {
-                triRects += `<rect x="${(X0 + j * bwp).toFixed(2)}" y="${(Y_TRI0 + i * bhp).toFixed(2)}" width="${(bwp + 0.28).toFixed(2)}" height="${(bhp + 0.30).toFixed(2)}" fill="${simRamp(val, pal)}"/>`;
-              }
-            }
-          }
-        }
+        const triDataUrl = buildFig1DTriangleDataUrl(lp, palKey, pal);
 
-        // Smooth 24-slice Horizontal Colorbar (Manuscript Fig. 1D inset)
+        // Smooth 32-slice Horizontal Colorbar (exact Manuscript Fig. 1D top-right inset)
         let cbarSvg = "";
-        for (let s = 0; s < 24; s++) {
-          cbarSvg += `<rect x="${(514 + s * 5.5).toFixed(1)}" y="46" width="5.8" height="8" fill="${simRamp(s / 23, pal)}"/>`;
+        for (let s = 0; s < 32; s++) {
+          cbarSvg += `<rect x="${(514 + s * 4.125).toFixed(2)}" y="44" width="4.4" height="8.5" fill="${simRamp(s / 31, pal, palKey)}"/>`;
         }
-        let triYTicks = "";
-        [[wStartMb, Y_TRI0], [cStartMb, cY0], [cEndMb, cY1], [wEndMb, Y_TRI1]].forEach(([mbV, py], idx) => {
-          if ((idx === 0 && cY0 - Y_TRI0 < 14) || (idx === 3 && Y_TRI1 - cY1 < 14)) return;
-          triYTicks += `<line x1="${X0 - 3.5}" y1="${py.toFixed(1)}" x2="${X0}" y2="${py.toFixed(1)}" stroke="#334155" stroke-width="0.7"/>`;
-          triYTicks += `<text x="${X0 - 6}" y="${(py + 3).toFixed(1)}" text-anchor="end" font-family="Arial" font-size="8.8" fill="${idx === 1 || idx === 2 ? '#0f172a' : '#64748b'}" font-weight="${idx === 1 || idx === 2 ? 'bold' : 'normal'}">${mbV.toFixed(2)}</text>`;
+
+        // Left Y-axis: Lag (Mb) from 0 at bottom to maxLagMb at top apex
+        let lagYTicks = "";
+        const lagTicks = [0, ...niceTicks(0, maxLagMb, 3).filter(v => v > 1e-6)];
+        lagTicks.forEach(lv => {
+          const py = Y_TRI1 - (lv / maxLagMb) * H_TRI;
+          if (py < Y_TRI0 - 2) return;
+          lagYTicks += `<line x1="${X0 - 3.5}" y1="${py.toFixed(1)}" x2="${X0}" y2="${py.toFixed(1)}" stroke="#334155" stroke-width="0.75"/>`;
+          lagYTicks += `<text x="${X0 - 6}" y="${(py + 3.2).toFixed(1)}" text-anchor="end" font-family="Arial" font-size="9" fill="#0f172a">${fmtTick(lv)}</text>`;
         });
 
-        // Panel B (y = 210..252, Manuscript Fig. 1E: Raw window score + 3-segment changepoint step fit)
-        const YB0 = 210, YB1 = 252, HB = 42;
+        // Panel B (y = 208..250, Manuscript Fig. 1E: Raw window score + 3-segment changepoint step fit)
+        const YB0 = 208, YB1 = 250, HB = 42;
         let rawScorePath = "", stepFitPath = "";
         if (lp && lp.score_pts && lp.score_pts.length >= 2) {
           lp.score_pts.forEach((pt, idx) => {
@@ -1609,8 +1765,8 @@
             stepFitPath += `${idx === 0 ? "M" : "L"} ${(X0 + pt[0] * W).toFixed(1)} ${(YB1 - 3 - pt[1] * (HB - 7)).toFixed(1)} `;
           });
         } else {
-          for (let i = 0; i <= 120; i++) {
-            const u = i / 120;
+          for (let i = 0; i <= 140; i++) {
+            const u = i / 140;
             const inC = u >= coreU0 && u <= coreU1;
             const rv = inC ? (0.78 + 0.16 * Math.sin(i * 1.3)) : (0.12 + 0.14 * Math.abs(Math.sin(i * 2.1)));
             rawScorePath += `${i === 0 ? "M" : "L"} ${(X0 + u * W).toFixed(1)} ${(YB1 - 3 - rv * (HB - 7)).toFixed(1)} `;
@@ -1706,7 +1862,6 @@
           dXTicks += `<text x="${px.toFixed(1)}" y="${YD1 + 13}" text-anchor="middle" font-family="Arial" font-size="9" fill="#334155">${fmtTick(xv)}</text>`;
         });
 
-        // Bottom borderless subfamily legend (Manuscript Fig. 1G bottom)
         const legItems = (lp && lp.legend && lp.legend.length)
           ? [...lp.legend.slice(0, 4), { slot: 5, label: "Unassigned / Other" }]
           : [
@@ -1716,40 +1871,39 @@
               { slot: 4, label: "Centromeric retro-TE II" }
             ];
         let botLeg = "";
-        const legStep = Math.min(142, Math.floor(580 / Math.max(1, legItems.length)));
-        legItems.forEach((it, idx) => {
-          const lx = X0 + idx * legStep;
-          botLeg += `<rect x="${lx}" y="422" width="10" height="7" fill="${slotColor(it.slot, pal)}"/><text x="${lx + 14}" y="428.5" font-family="Arial" font-size="8.8" fill="#1e293b">${it.label}</text>`;
+        let curLx = X0;
+        legItems.forEach(it => {
+          if (curLx > 650) return;
+          botLeg += `<rect x="${curLx.toFixed(1)}" y="422" width="10" height="7" fill="${slotColor(it.slot, pal)}"/><text x="${(curLx + 13.5).toFixed(1)}" y="428.5" font-family="Arial" font-size="8.6" fill="#1e293b">${it.label}</text>`;
+          curLx += 13.5 + it.label.length * 4.75 + 14;
         });
 
         m = `
-          <!-- Panel A: 108x108 Right-Triangle k-mer Self-Similarity Matrix -->
-          <text x="16" y="24" font-family="Arial" font-size="12" font-weight="bold" fill="#0f172a">A</text>
-          <polygon points="${X0},${Y_TRI0} ${X0},${Y_TRI1} ${X1},${Y_TRI1}" fill="#ffffff"/>
-          ${triRects}
-          <polygon points="${X0},${Y_TRI0} ${X1},${Y_TRI0} ${X1},${Y_TRI1}" fill="#ffffff"/>
-          <polygon points="${X0},${Y_TRI0} ${X0},${Y_TRI1} ${X1},${Y_TRI1}" fill="none" stroke="#334155" stroke-width="0.75"/>
-          <line x1="${cX0.toFixed(1)}" y1="${Y_TRI1 - 7}" x2="${cX0.toFixed(1)}" y2="${Y_TRI1}" stroke="#0f172a" stroke-dasharray="2.5,2" stroke-width="0.9"/>
-          <line x1="${cX1.toFixed(1)}" y1="${Y_TRI1 - 7}" x2="${cX1.toFixed(1)}" y2="${Y_TRI1}" stroke="#0f172a" stroke-dasharray="2.5,2" stroke-width="0.9"/>
-          <line x1="${X0}" y1="${cY0.toFixed(1)}" x2="${X0 + 7}" y2="${cY0.toFixed(1)}" stroke="#0f172a" stroke-dasharray="2.5,2" stroke-width="0.9"/>
-          <line x1="${X0}" y1="${cY1.toFixed(1)}" x2="${X0 + 7}" y2="${cY1.toFixed(1)}" stroke="#0f172a" stroke-dasharray="2.5,2" stroke-width="0.9"/>
-          ${triYTicks}
+          <!-- Panel A: Exact Fig. 1D 240x240 45-Degree Rotated Triangular Self-Similarity Heatmap -->
+          <text x="7" y="29" font-family="Arial" font-size="12" font-weight="bold" fill="#0f172a">A</text>
+          <image x="${X0}" y="${Y_TRI0}" width="${W}" height="${H_TRI}" preserveAspectRatio="none" href="${triDataUrl}"/>
+          <polyline points="${X0},${Y_TRI1} ${(X0 + W * 0.5).toFixed(1)},${Y_TRI0} ${X1},${Y_TRI1}" fill="none" stroke="#334155" stroke-width="0.65"/>
+          <line x1="${X0}" y1="${Y_TRI1}" x2="${X1}" y2="${Y_TRI1}" stroke="#64748b" stroke-dasharray="1.2,1.8" stroke-width="0.55"/>
+          <line x1="${cX0.toFixed(1)}" y1="${Y_TRI1 - 9}" x2="${cX0.toFixed(1)}" y2="${Y_TRI1}" stroke="#0f172a" stroke-dasharray="2.5,2" stroke-width="0.9"/>
+          <line x1="${cX1.toFixed(1)}" y1="${Y_TRI1 - 9}" x2="${cX1.toFixed(1)}" y2="${Y_TRI1}" stroke="#0f172a" stroke-dasharray="2.5,2" stroke-width="0.9"/>
+          <line x1="${X0}" y1="${Y_TRI0}" x2="${X0}" y2="${Y_TRI1}" stroke="#334155" stroke-width="0.8"/>
+          ${lagYTicks}
 
-          <!-- Colorbar in clean upper-right open area -->
+          <!-- Colorbar at upper-right (exact Fig. 1D layout) -->
           ${cbarSvg}
-          <rect x="514" y="46" width="132" height="8" fill="none" stroke="#334155" stroke-width="0.55"/>
-          <text x="514" y="64" font-family="Arial" font-size="8.5" fill="#334155">0.00</text>
-          <text x="580" y="64" text-anchor="middle" font-family="Arial" font-size="8.5" fill="#334155">${(vmax * 0.5).toFixed(2)}</text>
-          <text x="646" y="64" text-anchor="end" font-family="Arial" font-size="8.5" fill="#334155">${vmax.toFixed(2)}</text>
-          <text x="580" y="75" text-anchor="middle" font-family="Arial" font-size="8.8" fill="#1e293b">TF-IDF cosine similarity</text>
+          <rect x="514" y="44" width="132" height="8.5" fill="none" stroke="#334155" stroke-width="0.55"/>
+          <text x="514" y="62.5" font-family="Arial" font-size="8.5" fill="#0f172a">0.00</text>
+          <text x="580" y="62.5" text-anchor="middle" font-family="Arial" font-size="8.5" fill="#0f172a">${(vmax * 0.5).toFixed(2)}</text>
+          <text x="646" y="62.5" text-anchor="end" font-family="Arial" font-size="8.5" fill="#0f172a">${vmax.toFixed(2)}</text>
+          <text x="580" y="73.5" text-anchor="middle" font-family="Arial" font-size="8.8" fill="#0f172a">Cosine similarity</text>
 
-          ${dg(plotId, "title", X0, 23, `<text font-family="Arial" font-size="11.5" font-weight="bold" fill="#0f172a">${txt(pk("t"), tDef)}</text>`, pk("t"))}
-          ${dg(plotId, "yla", 25, 148, `<text transform="rotate(-90)" font-family="Arial" font-size="9.8" fill="#1e293b">${txt(pk("ya"), "Coordinate (Mb)")}</text>`, pk("ya"))}
+          ${dg(plotId, "title", X0 + 7, 36, `<text font-family="Arial" font-size="10.2" font-weight="bold" fill="#0f172a">${txt(pk("t"), tDef)}</text>`, pk("t"))}
+          ${dg(plotId, "yla", 26, 128, `<text transform="rotate(-90)" font-family="Arial" font-size="9.8" fill="#0f172a">${txt(pk("ya"), "Lag (Mb)")}</text>`, pk("ya"))}
 
           <!-- Panel B: Raw Score + Changepoint Step Fit -->
-          <text x="16" y="216" font-family="Arial" font-size="12" font-weight="bold" fill="#0f172a">B</text>
+          <text x="7" y="214" font-family="Arial" font-size="12" font-weight="bold" fill="#0f172a">B</text>
           <path d="${rawScorePath}" fill="none" stroke="#8c96a0" stroke-width="0.65"/>
-          <path d="${stepFitPath}" fill="none" stroke="#0f172a" stroke-width="1.2"/>
+          <path d="${stepFitPath}" fill="none" stroke="#0f172a" stroke-width="1.15"/>
           <line x1="${cX0.toFixed(1)}" y1="${YB0}" x2="${cX0.toFixed(1)}" y2="${YB1}" stroke="#0f172a" stroke-dasharray="3,2" stroke-width="0.85"/>
           <line x1="${cX1.toFixed(1)}" y1="${YB0}" x2="${cX1.toFixed(1)}" y2="${YB1}" stroke="#0f172a" stroke-dasharray="3,2" stroke-width="0.85"/>
           <line x1="${X0}" y1="${YB1}" x2="${X1}" y2="${YB1}" stroke="#334155" stroke-width="0.8"/>
@@ -1758,21 +1912,21 @@
           <text x="${X0 - 6}" y="${YB1}" text-anchor="end" font-family="Arial" font-size="8.5" fill="#334155">0.0</text>
           ${bXTicks}
           <text x="${(X0 + X1) * 0.5}" y="${YB1 + 22}" text-anchor="middle" font-family="Arial" font-size="9.3" fill="#1e293b">Candidate region coordinate (Mb)</text>
-          ${dg(plotId, "ylb", 25, 244, `<text transform="rotate(-90)" font-family="Arial" font-size="9.5" fill="#1e293b">${txt(pk("yb"), "Score")}</text>`, pk("yb"))}
+          ${dg(plotId, "ylb", 26, 242, `<text transform="rotate(-90)" font-family="Arial" font-size="9.5" fill="#1e293b">${txt(pk("yb"), "Score")}</text>`, pk("yb"))}
 
           <!-- Trapezoid zoom connectors into Refined Core -->
           <line x1="${cX0.toFixed(1)}" y1="${YB1}" x2="${X0}" y2="${YC0}" stroke="#64748b" stroke-dasharray="2,2" stroke-width="0.6"/>
           <line x1="${cX1.toFixed(1)}" y1="${YB1}" x2="${X1}" y2="${YC0}" stroke="#64748b" stroke-dasharray="2,2" stroke-width="0.6"/>
 
           <!-- Panel C: Zoomed 360-column Subfamily Barcode -->
-          <text x="16" y="293" font-family="Arial" font-size="12" font-weight="bold" fill="#0f172a">C</text>
+          <text x="7" y="293" font-family="Arial" font-size="12" font-weight="bold" fill="#0f172a">C</text>
           <rect x="${X0}" y="${YC0}" width="${W}" height="${HC}" fill="#f1f5f9"/>
           ${coreBarSvg}
           <rect x="${X0}" y="${YC0}" width="${W}" height="${HC}" fill="none" stroke="#0f172a" stroke-width="0.65"/>
-          <text x="${X0 - 6}" y="${YC0 + 12.5}" text-anchor="end" font-family="Arial" font-size="9.3" fill="#1e293b">Repeats</text>
+          <text x="${X0 - 5}" y="${YC0 + 12}" text-anchor="end" font-family="Arial" font-size="8.6" fill="#1e293b">Repeats</text>
 
           <!-- Panel D: Atom Scatter + Weighted Median & Interquartile Ribbon -->
-          <text x="16" y="324" font-family="Arial" font-size="12" font-weight="bold" fill="#0f172a">D</text>
+          <text x="7" y="324" font-family="Arial" font-size="12" font-weight="bold" fill="#0f172a">D</text>
           <line x1="${X0}" y1="${y03.toFixed(1)}" x2="${X1}" y2="${y03.toFixed(1)}" stroke="#64748b" stroke-dasharray="3,2.5" stroke-width="0.65"/>
           ${dotsSvg}
           ${iqrPoly}
@@ -1781,7 +1935,7 @@
           <line x1="${X0}" y1="${YD0}" x2="${X0}" y2="${YD1}" stroke="#334155" stroke-width="0.8"/>
           ${dYTicks}
           ${dXTicks}
-          ${dg(plotId, "yld", 25, 375, `<text transform="rotate(-90)" font-family="Arial" font-size="9.5" fill="#1e293b">${txt(pk("yd"), "Divergence")}</text>`, pk("yd"))}
+          ${dg(plotId, "yld", 26, 375, `<text transform="rotate(-90)" font-family="Arial" font-size="9.5" fill="#1e293b">${txt(pk("yd"), "Divergence")}</text>`, pk("yd"))}
           ${dg(plotId, "xlab", 282, 413, `<text font-family="Arial" font-size="10" fill="#1e293b">${txt(pk("x"), "Refined centromere coordinate (Mb)")}</text>`, pk("x"))}
           ${dg(plotId, "leg", 0, 0, botLeg)}
         `;
