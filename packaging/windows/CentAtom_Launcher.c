@@ -81,6 +81,30 @@ static BOOL probe_http_ready(int port) {
     return ok;
 }
 
+static HANDLE open_temp_log_handle(void) {
+    wchar_t tmp_dir[MAX_PATH + 16];
+    wchar_t log_file[MAX_PATH * 2];
+    DWORD n = GetTempPathW(MAX_PATH, tmp_dir);
+    if (!n || n > MAX_PATH) return INVALID_HANDLE_VALUE;
+    _snwprintf(log_file, MAX_PATH * 2 - 1, L"%sCentAtom_Engine.log", tmp_dir);
+
+    SECURITY_ATTRIBUTES sa;
+    ZeroMemory(&sa, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE h = CreateFileW(
+        log_file,
+        FILE_APPEND_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &sa,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        NULL
+    );
+    return h;
+}
+
 static DWORD WINAPI monitor_thread_proc(LPVOID param) {
     HWND hwnd = (HWND)param;
     wchar_t cmdline[MAX_PATH * 2 + 128];
@@ -92,6 +116,7 @@ static DWORD WINAPI monitor_thread_proc(LPVOID param) {
         g_port
     );
 
+    HANDLE hLog = open_temp_log_handle();
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
@@ -99,19 +124,28 @@ static DWORD WINAPI monitor_thread_proc(LPVOID param) {
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
+    BOOL inherit = FALSE;
+    if (hLog != INVALID_HANDLE_VALUE) {
+        si.dwFlags |= STARTF_USESTDHANDLES;
+        si.hStdOutput = hLog;
+        si.hStdError = hLog;
+        si.hStdInput = INVALID_HANDLE_VALUE;
+        inherit = TRUE;
+    }
 
     BOOL started = CreateProcessW(
         g_engine_path,
         cmdline,
         NULL,
         NULL,
-        FALSE,
+        inherit,
         CREATE_NO_WINDOW,
         NULL,
         g_base_dir,
         &si,
         &pi
     );
+    if (hLog != INVALID_HANDLE_VALUE) CloseHandle(hLog);
     if (!started) {
         InterlockedExchange(&g_failed, 1);
         PostMessageW(hwnd, WM_ENGINE_FAILED, 0, 0);
@@ -448,14 +482,26 @@ static int forward_direct_args(const wchar_t *engine_path, const wchar_t *base_d
     if (!new_cmd) return 1;
     _snwprintf(new_cmd, cap - 1, L"\"%s\" %s", engine_path, p);
 
+    HANDLE hLog = open_temp_log_handle();
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
     ZeroMemory(&pi, sizeof(pi));
     si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    BOOL inherit = FALSE;
+    if (hLog != INVALID_HANDLE_VALUE) {
+        si.dwFlags |= STARTF_USESTDHANDLES;
+        si.hStdOutput = hLog;
+        si.hStdError = hLog;
+        si.hStdInput = INVALID_HANDLE_VALUE;
+        inherit = TRUE;
+    }
     BOOL ok = CreateProcessW(
-        engine_path, new_cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, base_dir, &si, &pi
+        engine_path, new_cmd, NULL, NULL, inherit, CREATE_NO_WINDOW, NULL, base_dir, &si, &pi
     );
+    if (hLog != INVALID_HANDLE_VALUE) CloseHandle(hLog);
     HeapFree(GetProcessHeap(), 0, new_cmd);
     if (!ok) return 1;
     CloseHandle(pi.hThread);
@@ -468,6 +514,7 @@ static int forward_direct_args(const wchar_t *engine_path, const wchar_t *base_d
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nCmdShow) {
     (void)hPrev;
+    (void)lpCmdLine;
     (void)nCmdShow;
 
     GetModuleFileNameW(NULL, g_base_dir, MAX_PATH * 2 - 1);
@@ -475,7 +522,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmdLine, int nCmdS
     if (slash) *slash = L'\0';
     _snwprintf(g_engine_path, MAX_PATH * 2 - 1, L"%s\\bin\\centatom-engine.exe", g_base_dir);
 
-    if (lpCmdLine && lpCmdLine[0] != L'\0') {
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv) LocalFree(argv);
+    if (argc > 1) {
         return forward_direct_args(g_engine_path, g_base_dir);
     }
 

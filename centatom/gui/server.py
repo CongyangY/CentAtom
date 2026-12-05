@@ -40,13 +40,25 @@ FASTA_EXT_RE = re.compile(r"\.(fa|fasta|fna|fas)(\.gz)?$", re.IGNORECASE)
 
 
 def _ensure_safe_stdio():
-    """Redirect None stdout/stderr in windowless (console=False) Windows executables to a UTF-8 log file."""
-    if sys.stdout is None or sys.stderr is None:
+    """Redirect None or invalid (CREATE_NO_WINDOW) stdout/stderr handles on Windows to a UTF-8 log file."""
+    def _broken(stream) -> bool:
+        if stream is None:
+            return True
+        try:
+            stream.write("")
+            stream.flush()
+            return False
+        except Exception:
+            return True
+
+    bad_out = _broken(sys.stdout)
+    bad_err = _broken(sys.stderr)
+    if bad_out or bad_err:
         log_path = Path(tempfile.gettempdir()) / "CentAtom_Desktop.log"
         handle = open(log_path, "a", encoding="utf-8", errors="replace", buffering=1)
-        if sys.stdout is None:
+        if bad_out:
             sys.stdout = handle
-        if sys.stderr is None:
+        if bad_err:
             sys.stderr = handle
 
 

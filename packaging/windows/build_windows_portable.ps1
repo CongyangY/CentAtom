@@ -132,7 +132,15 @@ try {
                 if ($SysInfo) { break }
             } catch {}
         }
-        if (-not $SysInfo) { throw "Timed out waiting for single-file CentAtom engine HTTP server!" }
+        if (-not $SysInfo) {
+            foreach ($lf in @("$env:TEMP\CentAtom_Engine.log", "$env:TEMP\CentAtom_Desktop.log")) {
+                if (Test-Path $lf) {
+                    Write-Host "=== Contents of $lf ==="
+                    Get-Content $lf
+                }
+            }
+            throw "Timed out waiting for single-file CentAtom engine HTTP server!"
+        }
         Write-Host "GUI /api/system verified: version=$($SysInfo.version), minimap2_ready=$($SysInfo.minimap2_ready), fast_kmer=$($SysInfo.fast_kmer)"
         if (-not $SysInfo.minimap2_ready) { throw "Bundled minimap2.exe not detected by CentAtom.exe!" }
         if (-not $SysInfo.fast_kmer) { throw "Compiled C _fast_kmer extension not loaded!" }
