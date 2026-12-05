@@ -13,8 +13,16 @@ datas = [
     (str(ROOT / "LICENSE"), "."),
 ]
 
-# Bundle ONLY POT's ~180 KB Cython network-simplex extension (emd_wrap*.pyd) without full POT/SciPy
+# Bundle compiled C _fast_kmer*.pyd + POT's ~180 KB Cython emd_wrap*.pyd without full POT/SciPy
 binaries = []
+for fk_dir in (PLATLIB / "centatom", ROOT / "centatom"):
+    if fk_dir.is_dir():
+        for pyd in fk_dir.glob("_fast_kmer*"):
+            if pyd.is_file() and pyd.suffix.lower() in {".pyd", ".so"}:
+                binaries.append((str(pyd), "centatom"))
+        if binaries:
+            break
+
 ot_lp_dir = PLATLIB / "ot" / "lp"
 if ot_lp_dir.is_dir():
     for pyd in ot_lp_dir.glob("emd_wrap*"):

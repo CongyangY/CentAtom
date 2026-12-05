@@ -80,6 +80,7 @@ try {
     Write-Host "[2/5] Installing CentAtom (with C extension), psutil, Pillow, and PyInstaller..."
     python -m pip install --upgrade pip wheel setuptools pyinstaller Pillow psutil
     python -m pip install .
+    python -c "import pathlib, shutil, sysconfig; sp = pathlib.Path(sysconfig.get_paths()['platlib']) / 'centatom'; [shutil.copy2(p, 'centatom') for p in sp.glob('_fast_kmer*.pyd')]; import centatom._fast_kmer as fk; print('Verified compiled C extension:', fk.__file__)"
 
     Write-Host "[3/5] Building slim single-file centatom-engine.exe via PyInstaller..."
     if (Test-Path $DistDir) { Remove-Item -Recurse -Force $DistDir }
