@@ -65,9 +65,6 @@ excludes = [
     "pip",
     "wheel",
     "pkg_resources",
-    "unittest",
-    "pydoc",
-    "doctest",
     "sqlite3",
 ]
 
