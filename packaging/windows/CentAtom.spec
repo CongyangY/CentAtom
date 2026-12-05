@@ -99,7 +99,7 @@ def _keep_data(entry) -> bool:
         return False
     if "mpl-data/fonts/ttf/" in low:
         fname = Path(dest).name
-        if not fname.startswith(("DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSans-Oblique.ttf")):
+        if fname.startswith(("STIX", "cm", "DejaVuSerif", "DejaVuSansMono")):
             return False
     if low.startswith(("_tcl_data", "_tk_data", "tcl/", "tk/")):
         return False
