@@ -70,7 +70,7 @@ excludes = [
 
 a = Analysis(
     [str(Path(SPECPATH) / "CentAtom_CLI.py")],
-    pathex=[str(ROOT)],
+    pathex=[],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
