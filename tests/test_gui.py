@@ -14,6 +14,8 @@ import urllib.error
 import urllib.request
 import zipfile
 
+import pytest
+
 from centatom import cli
 from centatom.gui.plots_svg import render_svg_to_format, write_summary_xlsx
 from centatom.gui.server import _GuiState, create_server
