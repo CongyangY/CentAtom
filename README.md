@@ -20,7 +20,7 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
 
 > [!TIP]
 > ### 📦 Direct ZIP Downloads (No `git` or Environment Setup Needed!)
-> * **🪟 Windows 10/11 Zero-Install Desktop & CMD Bundle (`CentAtom-v1.0.0-Windows-x64-Portable.zip`)**: [**👉 Download Latest Windows Portable `.ZIP` from GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest)
+> * **🪟 Windows 10/11 Zero-Install Desktop & CMD Bundle (`CentAtom-v1.1.0-Windows-x64-Portable.zip`)**: [**👉 Download Latest Windows Portable `.ZIP` from GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest)
 >   * **Point-and-Click GUI (Zero Console Box)**: Unzip and double-click **`CentAtom.exe`**. Pre-bundles official static `minimap2.exe` (v2.31) and C k-mer acceleration—no Python, Conda, WSL, or `PATH` setup required.
 >   * **Windows `CMD` / PowerShell CLI**: Includes **`centatom-cli.exe`** in the same folder for running all CLI subcommands in Windows `CMD` (`centatom-cli.exe run --fasta ...`).
 > * **📁 Source Code `.ZIP` Archive (Linux / macOS / Windows Python)**: [**👉 Download Source Code `.ZIP`**](https://github.com/CongyangY/CentAtom/archive/refs/heads/main.zip) *(or clone via `git clone` / install via `conda` & `pip` below).*
@@ -37,7 +37,7 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
 3. **Non-overlapping nested repeat decomposition (`centatom atomize`)**
    - Partitions centromeres into strictly non-overlapping base-pair segments. Long insertions (≥ 500 bp) inside satellite alignments are automatically split out so centrophilic retrotransposons (*ATHILA*, *CRR*) nested within tandem arrays are assigned to their respective `REP` families rather than masked by flanking satellites.
 4. **Family-constrained turnover & publication-ready visualization (`centatom compare` & `centatom plot`)**
-   - Computes cluster-by-divergence (`div_jc`) histograms, L1 distance matrices, UPGMA/NJ trees, Mantel permutation tests against host gene trees, exact within-family minimum-cost partial-flow turnover (primal–dual gap < `1e-9`), and five 300-DPI PNG + vector PDF diagnostic figure suites accompanied by an automated `FIGURE_GUIDE.md`.
+   - Computes cluster-by-divergence (`div_jc`) histograms, L1 distance matrices, UPGMA/NJ trees, Mantel permutation tests against host gene trees, exact within-family minimum-cost partial-flow turnover (primal–dual gap < `1e-9`), and publication-grade figure suites (`fig1`–`fig6b`, `locus_portraits/` 45° self-similarity portraits, and `pangenome_synteny/` UPGMA-ribbon-`dJC` triads as 300-DPI PNG, Type-42 editable Arial PDF, and optional SVG) with strict single-genome vs. pangenome guardrails and an automated `FIGURE_GUIDE.md`.
 5. **Interactive Desktop Visual Studio (`centatom gui` / `CentAtom.exe`)**
    - Built-in bilingual (**English | 中文**) graphical studio featuring single-species and batch multi-file/folder pangenome import, hardware-capped CPU core control with live CPU/RAM/step progress, 8 scientific journal color palettes, `?` plot reading guides, draggable & inline-editable **Arial** vector figures, and one-click **SVG / Type-42 PDF / 300-DPI PNG / 300-DPI TIFF / Excel (`.xlsx`)** export.
 
@@ -47,8 +47,8 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
 
 ### Method 1: Windows Zero-Install Portable `.ZIP` (Double-Click GUI + `CMD` CLI)
 
-1. Download **`CentAtom-v1.0.0-Windows-x64-Portable.zip`** from [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest).
-2. Extract the entire archive to any local folder (e.g. `D:\CentAtom` — ultra-lightweight ~30 MB unzipped).
+1. Download **`CentAtom-v1.1.0-Windows-x64-Portable.zip`** from [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest).
+2. Extract the entire archive to any local folder (e.g. `D:\CentAtom` — ultra-lightweight ~35 MB unzipped).
 3. **To use the Graphical Interface**: Double-click **`CentAtom.exe`** (an instant progress-bar splash screen appears while the single-file engine initializes, with zero black console window).
 4. **To use in Windows `CMD` or PowerShell**: Open `cmd.exe` in that folder and run `centatom-cli.exe --help` (bundled `bin\minimap2.exe` is detected automatically).
 
@@ -93,9 +93,9 @@ A self-contained 3-accession chromosome panel (520 KB total, containing a short-
   ```bash
   bash examples/quickstart/run_quickstart.sh
   ```
-- **Windows `CMD` (using Portable `CentAtom.exe` or `centatom` CLI)**:
+- **Windows `CMD` (using Portable `centatom-cli.exe` or `centatom` CLI)**:
   ```cmd
-  CentAtom.exe run --manifest examples\quickstart\panel.tsv --outdir examples\quickstart\output --window-bp 20000 --refine-mode auto --annotate-lib examples\quickstart\known_repeats.fa --reference-samples accA --truth-bed examples\quickstart\truth_centromeres.bed --threads 2
+  centatom-cli.exe run --manifest examples\quickstart\panel.tsv --outdir examples\quickstart\output --window-bp 20000 --refine-mode auto --annotate-lib examples\quickstart\known_repeats.fa --reference-samples accA --truth-bed examples\quickstart\truth_centromeres.bed --threads 2
   ```
 - **Interactive Desktop Studio (Windows / macOS / Linux)**:
   ```bash
@@ -139,7 +139,7 @@ Launch the visual studio by double-clicking `CentAtom.exe` (Windows Portable) or
   ```
 - **Windows `CMD` (`cmd.exe`)**:
   ```cmd
-  CentAtom.exe refine --fasta D:\Genomes\assembly.fa.gz --coarse-locator native --top-candidates 3 --threads 4 --outdir D:\Results\results_refine
+  centatom-cli.exe refine --fasta D:\Genomes\assembly.fa.gz --coarse-locator native --top-candidates 3 --threads 4 --outdir D:\Results\results_refine
   ```
 
 - `--coarse-locator auto` (default) triggers two-stage whole-chromosome scanning automatically on sequences > 70 Mb; `--coarse-locator native` forces whole-chromosome scanning at any sequence length; `--coarse-locator none` refines pre-cropped windows directly.
@@ -176,7 +176,7 @@ Run the full comparative pipeline:
   ```
 - **Windows `CMD` (`cmd.exe`)**:
   ```cmd
-  CentAtom.exe run --manifest panel.tsv --outdir pangenome_out --threads 8 --library-records accA/Chr1,accB/Chr1 --sensitivity sensitive --reference-samples accA
+  centatom-cli.exe run --manifest panel.tsv --outdir pangenome_out --threads 8 --library-records accA/Chr1,accB/Chr1 --sensitivity sensitive --reference-samples accA
   ```
 
 #### 3. Individual Subcommands
@@ -192,7 +192,12 @@ Every stage of `centatom` can also be executed independently:
 | `centatom compare` | Divergence spectra, L1 distances, UPGMA/NJ trees, Mantel test & partial flow | `pairwise_distances.tsv`, `turnover_by_sample.tsv`, `turnover_by_cluster.tsv` |
 | `centatom plot` | Publication-grade 300-DPI PNG + editable Arial PDF figures with biological mode guardrails | `fig1`–`fig6b`, `locus_portraits/`, `pangenome_synteny/`, `FIGURE_GUIDE.md` |
 
-Run `centatom <subcommand> --help` (or `CentAtom.exe <subcommand> --help`) for full parameter documentation.
+- Plotting output controls (available on `plot` and `run`):
+  - `--figure-formats png,pdf,svg`: Select any comma-separated subset of `png`, `pdf`, and editable Arial `svg` (default: `png,pdf`).
+  - `--no-locus-portraits`: Skip per-locus self-similarity portraits (`locus_portraits/`) to save runtime on huge cohorts.
+  - `--portrait-chromosomes`: Comma-separated list of chromosomes to include in `locus_portraits/`.
+
+Run `centatom <subcommand> --help` (or `centatom-cli.exe <subcommand> --help`) for full parameter documentation.
 
 ### Gene-Distance Matrix Input (`--gene-dist`)
 

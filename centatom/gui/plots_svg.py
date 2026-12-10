@@ -1079,6 +1079,83 @@ def _build_onion_entry(rows_subset: list[dict], per_core_atoms: dict, chrom_id: 
     }
 
 
+def _nat_sort_key(text: str):
+    return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", str(text))]
+
+
+def _collect_cli_figures(plot_dir: Path, summary_rows: list[dict], multi_sample: bool) -> dict:
+    """Index existing CLI-rendered PNG/PDF/SVG figures under `outdir/plot` for GUI Figures 2, 3, and 7."""
+    result = {"locus_portrait": [], "spacing_spec": [], "synteny_pan": []}
+    if not plot_dir.is_dir():
+        return result
+
+    def existing_formats(stem_path: Path) -> list[str]:
+        return [ext for ext in ("png", "pdf", "svg") if stem_path.with_suffix(f".{ext}").is_file()]
+
+    # 1. locus_portraits/portrait_<sample>_<chrom>.png
+    portraits_dir = plot_dir / "locus_portraits"
+    if portraits_dir.is_dir():
+        known_by_stem: dict[str, tuple[str, str]] = {}
+        for row in summary_rows:
+            s_id, c_id = row["sample"], row["chrom"]
+            safe = f"portrait_{s_id}_{c_id}".replace("/", "_")
+            known_by_stem[safe] = (s_id, c_id)
+        entries = []
+        for png_path in portraits_dir.glob("portrait_*.png"):
+            stem_name = png_path.stem
+            if stem_name in known_by_stem:
+                s_id, c_id = known_by_stem[stem_name]
+                lbl = f"{s_id} · {c_id}" if multi_sample else c_id
+            else:
+                c_id = stem_name.removeprefix("portrait_")
+                s_id = ""
+                lbl = c_id
+            entries.append((
+                _nat_sort_key(c_id),
+                _nat_sort_key(s_id),
+                {
+                    "label": lbl,
+                    "stem": f"locus_portraits/{stem_name}",
+                    "formats": existing_formats(portraits_dir / stem_name),
+                },
+            ))
+        entries.sort(key=lambda it: (it[0], it[1]))
+        result["locus_portrait"] = [it[2] for it in entries]
+
+    # 2. fig6b_monomer_periodicity.png
+    spec_stem = plot_dir / "fig6b_monomer_periodicity"
+    if spec_stem.with_suffix(".png").is_file():
+        result["spacing_spec"] = [{
+            "label": "All cores",
+            "stem": "fig6b_monomer_periodicity",
+            "formats": existing_formats(spec_stem),
+        }]
+
+    # 3. pangenome_synteny/synteny_<chrom>.png
+    syn_dir = plot_dir / "pangenome_synteny"
+    if syn_dir.is_dir():
+        known_chrom_by_stem = {
+            f"synteny_{row['chrom']}".replace("/", "_"): row["chrom"]
+            for row in summary_rows
+        }
+        syn_entries = []
+        for png_path in syn_dir.glob("synteny_*.png"):
+            stem_name = png_path.stem
+            c_id = known_chrom_by_stem.get(stem_name, stem_name.removeprefix("synteny_"))
+            syn_entries.append((
+                _nat_sort_key(c_id),
+                {
+                    "label": c_id,
+                    "stem": f"pangenome_synteny/{stem_name}",
+                    "formats": existing_formats(syn_dir / stem_name),
+                },
+            ))
+        syn_entries.sort(key=lambda it: it[0])
+        result["synteny_pan"] = [it[1] for it in syn_entries]
+
+    return result
+
+
 def build_studio_payload(outdir: Path) -> dict:
     """Read a completed (or partial) CentAtom run directory and return structured data for all interactive plots."""
     outdir = Path(outdir)
@@ -1620,12 +1697,15 @@ def build_studio_payload(outdir: Path) -> dict:
                     "corr_r": corr_r,
                 })
 
+    cli_figures = _collect_cli_figures(outdir / "plot", atom_summary or refine_rows, multi_sample)
+
     return {
         "n_cores": len(atom_summary),
         "n_samples": len(unique_samples),
         "mass_unit": mass_unit,
         "max_core_mb": round(max_core_bp / 1e6, 3),
         "global_legend": global_legend,
+        "cli_figures": cli_figures,
         "table_rows": table_rows,
         "dual_scan": dual_scan,
         "dual_scan_list": dual_scan_list,

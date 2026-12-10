@@ -115,3 +115,25 @@ def test_age_bands_include_the_upper_boundary_in_young_and_mid():
 
     values = {"cl1": [(100, 0.03, 1), (120, 0.031, 1), (140, 0.08, 1), (170, 0.081, 1)]}
     np.testing.assert_allclose(_cluster_age_mass(values)["cl1"], np.array([100,260,170])/1e6)
+
+
+def test_compare_ignores_stale_atom_files(tmp_path):
+    atomize = tmp_path / "atomize"
+    atom_dir = atomize / "atoms"
+    atom_dir.mkdir(parents=True)
+    summary = "sample\tchrom\tcore_bp\tassigned_bp\n"
+    for sample, bp in (("A", 1000), ("B", 2000)):
+        summary += f"{sample}\t2A\t10000\t{bp}\n"
+        with gzip.open(atom_dir / f"{sample}_2A.atoms.tsv.gz", "wt") as handle:
+            handle.write("sample\tchrom\tbp\tcluster\tdiv_jc\tintegrity\n")
+            handle.write(f"{sample}\t2A\t{bp}\tcl1\t0.05\t1\n")
+    (atomize / "atomize_summary.tsv").write_text(summary)
+
+    # Leftover atom file from a previous run should be completely ignored
+    with gzip.open(atom_dir / "ghost_Chr9.atoms.tsv.gz", "wt") as handle:
+        handle.write("sample\tchrom\tbp\tcluster\tdiv_jc\tintegrity\n")
+        handle.write("ghost\tChr9\t500\tcl1\t0.01\t1\n")
+
+    outdir = tmp_path / "compare_clean"
+    compare_atoms(atomize, outdir)
+    assert (outdir / "pairwise_distances.tsv").is_file()

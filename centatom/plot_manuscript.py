@@ -113,9 +113,12 @@ def _panel_badge(ax, letter: str, x: float = -0.10, y: float = 1.05) -> None:
     )
 
 
+_OUTPUT_FORMATS: tuple[str, ...] = ("png", "pdf")
+
+
 def _save_pub(fig, out_stem: Path) -> None:
     out_stem.parent.mkdir(parents=True, exist_ok=True)
-    for ext in ("png", "pdf"):
+    for ext in _OUTPUT_FORMATS:
         fig.savefig(
             out_stem.with_suffix(f".{ext}"),
             dpi=300 if ext == "png" else None,
@@ -525,7 +528,9 @@ def render_locus_portraits_if_sequences_present(
         return
 
     # Select all loci when <= max_portraits; otherwise 1 representative core per chromosome
-    avail_keys = sorted(locus_meta.keys(), key=lambda k: (k[1], k[0]))
+    avail_keys = [k for k in sorted(locus_meta.keys(), key=lambda k: (k[1], k[0])) if k in cores]
+    if not avail_keys:
+        return
     if len(avail_keys) > max_portraits:
         seen_chroms: set[str] = set()
         selected = []

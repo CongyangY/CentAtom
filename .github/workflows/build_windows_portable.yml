@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional release tag (e.g. v1.0.0) to attach the built Portable ZIP to"
+        description: "Optional release tag (e.g. v1.1.0) to attach the built Portable ZIP to"
         required: false
         default: ""
   push:

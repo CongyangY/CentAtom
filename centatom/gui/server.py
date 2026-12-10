@@ -18,7 +18,10 @@ import tempfile
 import threading
 import time
 import traceback
+from urllib.parse import parse_qs, urlsplit
 import webbrowser
+
+import numpy as np
 
 from .. import __version__
 from ..atomize import atomize_sources
@@ -34,7 +37,7 @@ from ..io_utils import (
 from ..library import build_library
 from ..plot import plot_results
 from ..refine import refine_sources
-from .plots_svg import build_studio_payload, render_svg_to_format, write_summary_xlsx
+from .plots_svg import _encode_rgb_tiff_bytes, build_studio_payload, render_svg_to_format, write_summary_xlsx
 
 FASTA_EXT_RE = re.compile(r"\.(fa|fasta|fna|fas)(\.gz)?$", re.IGNORECASE)
 
@@ -869,7 +872,13 @@ class _GuiState:
                 t3 = time.perf_counter()
                 comp_dir = outdir / "compare"
                 compare_atoms(atom_dir, comp_dir, reference_samples=ref_sample)
-                plot_results(atom_dir, comp_dir, outdir / "plot", refine_dir=refine_dir)
+                plot_results(
+                    atom_dir,
+                    comp_dir,
+                    outdir / "plot",
+                    refine_dir=refine_dir,
+                    formats=("png", "pdf", "svg"),
+                )
                 p4 = build_studio_payload(outdir)
                 d4 = time.perf_counter() - t3
 
@@ -1026,6 +1035,81 @@ def create_server(
                     self.wfile.write(data)
                     return
                 self._send_json({"error": "No completed summary table available yet."}, HTTPStatus.BAD_REQUEST)
+                return
+
+            if path == "/api/figure_file":
+                qs = parse_qs(urlsplit(self.path).query)
+                rel = (qs.get("path") or [""])[0].strip().lstrip("/")
+                fmt = (qs.get("fmt") or ["png"])[0].strip().lower()
+                download = (qs.get("download") or ["0"])[0].strip().lower() in ("1", "true", "yes")
+                if fmt not in ("png", "pdf", "svg", "tiff") or not rel:
+                    self._send_json({"error": "Invalid figure path or format."}, HTTPStatus.BAD_REQUEST)
+                    return
+
+                snap = gui_state.snapshot()
+                outdir = Path(snap["outdir"]) if snap["outdir"] else None
+                if not outdir:
+                    self._send_json({"error": "No active output directory."}, HTTPStatus.BAD_REQUEST)
+                    return
+
+                plot_root = (outdir / "plot").resolve()
+                src_ext = "png" if fmt == "tiff" else fmt
+                try:
+                    target = (plot_root / f"{rel}.{src_ext}").resolve()
+                except Exception:
+                    self._send_json({"error": "Invalid figure path."}, HTTPStatus.BAD_REQUEST)
+                    return
+                if not target.is_relative_to(plot_root) or target == plot_root or not target.is_file():
+                    self._send_json({"error": f"Figure file not found: {rel}.{src_ext}"}, HTTPStatus.BAD_REQUEST)
+                    return
+
+                try:
+                    if fmt == "tiff":
+                        import matplotlib.image as mpimg
+
+                        arr = np.asarray(mpimg.imread(str(target)))
+                        if arr.dtype != np.uint8:
+                            arr = np.clip(arr * 255.0, 0, 255).astype(np.uint8)
+                        if arr.ndim == 2:
+                            rgb = np.repeat(arr[:, :, None], 3, axis=2)
+                        elif arr.shape[2] >= 4:
+                            alpha = arr[:, :, 3:4].astype(np.float32) / 255.0
+                            rgb = np.clip(
+                                arr[:, :, :3].astype(np.float32) * alpha + 255.0 * (1.0 - alpha),
+                                0,
+                                255,
+                            ).astype(np.uint8)
+                        else:
+                            rgb = arr[:, :, :3]
+                        data = _encode_rgb_tiff_bytes(rgb, dpi=300)
+                    else:
+                        data = target.read_bytes()
+                except Exception as exc:
+                    self._send_json({"error": f"Failed to read figure: {exc}"}, HTTPStatus.BAD_REQUEST)
+                    return
+
+                base_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(rel).name) or "figure"
+                filename = f"CentAtom_{base_name}.{fmt}"
+                if download:
+                    exp_dir = outdir / "studio_exports"
+                    exp_dir.mkdir(parents=True, exist_ok=True)
+                    (exp_dir / filename).write_bytes(data)
+
+                mime = {
+                    "svg": "image/svg+xml; charset=utf-8",
+                    "pdf": "application/pdf",
+                    "png": "image/png",
+                    "tiff": "image/tiff",
+                }.get(fmt, "application/octet-stream")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", mime)
+                self.send_header("Cache-Control", "no-store")
+                if download:
+                    self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+                self.send_header("Connection", "close")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
                 return
 
             self.send_error(HTTPStatus.NOT_FOUND)

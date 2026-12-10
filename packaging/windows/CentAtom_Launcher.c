@@ -269,7 +269,7 @@ static void paint_splash(HWND hwnd, HDC hdc) {
     SelectObject(memDC, fTitle);
     SetTextColor(memDC, RGB(15, 23, 42));
     RECT titleRc = { S(76), S(23), w - S(48), S(46) };
-    DrawTextW(memDC, L"CentAtom Desktop Studio  v1.0.0", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, L"CentAtom Desktop Studio  v1.1.0", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     HFONT fSub = CreateFontW(
         -S(12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,

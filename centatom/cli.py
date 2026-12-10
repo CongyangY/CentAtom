@@ -91,12 +91,15 @@ def _parser():
     compare = sub.add_parser("compare", help="compute histograms, exact within-cluster flux, trees and ordination")
     compare.add_argument("--atomize-dir", type=Path, required=True)
     _compare_options(compare)
-    plot = sub.add_parser("plot", help="render five figures as PNG and PDF")
+    plot = sub.add_parser("plot", help="render publication-grade figures (PNG/PDF/SVG) with single-genome vs pangenome guardrails")
     plot.add_argument("--atomize-dir", type=Path, required=True)
     plot.add_argument("--compare-dir", type=Path, required=True)
     plot.add_argument("--refine-dir", type=Path)
     plot.add_argument("--truth-bed", type=Path)
     plot.add_argument("--plot-chromosomes", help="comma-separated chromosomes to display")
+    plot.add_argument("--figure-formats", default="png,pdf", help="comma-separated subset of png,pdf,svg")
+    plot.add_argument("--no-locus-portraits", action="store_true", help="skip rendering per-locus k-mer self-similarity portraits")
+    plot.add_argument("--portrait-chromosomes", help="comma-separated chromosomes to include in locus_portraits/")
     run = sub.add_parser("run", help="run refinement, library discovery, atomization, comparison and plotting")
     _sources(run, bed=True)
     _refine_options(run)
@@ -109,6 +112,9 @@ def _parser():
     run.add_argument("--also-standard", action="store_true", help="also map with standard presets when primary sensitivity is sensitive")
     run.add_argument("--truth-bed", type=Path, help="reference interval overlay for plotting")
     run.add_argument("--plot-chromosomes", help="comma-separated chromosomes to display")
+    run.add_argument("--figure-formats", default="png,pdf", help="comma-separated subset of png,pdf,svg")
+    run.add_argument("--no-locus-portraits", action="store_true", help="skip rendering per-locus k-mer self-similarity portraits")
+    run.add_argument("--portrait-chromosomes", help="comma-separated chromosomes to include in locus_portraits/")
     for command in (refine, build, atom, compare, plot, run):
         command.add_argument("--outdir", type=Path, required=True)
     gui = sub.add_parser("gui", help="launch the interactive CentAtom Desktop visual studio")
@@ -169,8 +175,17 @@ def _compare(args, atomize_dir, outdir):
 def _plot(args, atomize_dir, compare_dir, outdir, refine_dir):
     from .plot import plot_results
 
-    return plot_results(atomize_dir, compare_dir, outdir, refine_dir=refine_dir, truth_bed=args.truth_bed,
-                        chromosomes=args.plot_chromosomes)
+    return plot_results(
+        atomize_dir,
+        compare_dir,
+        outdir,
+        refine_dir=refine_dir,
+        truth_bed=args.truth_bed,
+        chromosomes=args.plot_chromosomes,
+        formats=args.figure_formats,
+        locus_portraits=not args.no_locus_portraits,
+        portrait_chromosomes=args.portrait_chromosomes,
+    )
 
 
 def _run_pipeline(args):

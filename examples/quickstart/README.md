@@ -5,7 +5,7 @@ This directory provides a self-contained, 3-accession synthetic chromosome panel
 1. **Dual-branch boundary refinement (`refine`)**: Rejects a 40 kb short-arm `(GAA)n` microsatellite tract and isolates the 178 bp tandem satellite centromere core at 20 kb window resolution with 5 kb edge polishing.
 2. **Unsupervised library discovery (`build-lib`)**: Reconstructs both the 178 bp satellite monomer (`DENOVO_SAT_001`) and the nested 5 kb centromeric retrotransposon (`DENOVO_REP_001`, post-hoc labeled via `known_repeats.fa`).
 3. **Non-overlapping repeat decomposition (`atomize`)**: Splits nested 5 kb retrotransposon insertions out of surrounding satellite tracts with zero base-pair overlap.
-4. **Comparative turnover (`compare`)** and **Diagnostic plots (`plot`)**: Computes divergence histograms, exact within-family partial-flow turnover relative to `accA`, UPGMA/NJ trees, and all five PNG/PDF figure families.
+4. **Comparative turnover (`compare`)** and **Publication plots (`plot`)**: Computes divergence histograms, exact within-family partial-flow turnover relative to `accA`, UPGMA/NJ trees, and publication-grade PNG/PDF figure suites (`fig1`–`fig6b`, `locus_portraits/`, and `pangenome_synteny/`).
 
 ## Run
 

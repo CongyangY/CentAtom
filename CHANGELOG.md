@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0 — 2026-12-10
+
+### Improvements & Fixes
+- **Manuscript-identical CLI figure suites (`centatom plot` & `centatom run`)**: Added `fig6_repeat_architecture`, `fig6b_monomer_periodicity` (gated on ≥10% SAT and significant 12-mer periodicity), `locus_portraits/` (45°-rotated triangular k-mer self-similarity + 4-track portraits), and `pangenome_synteny/` (UPGMA tree + midpoint-aligned Bézier ribbons + unnormalized `dJC` histograms), with strict single-genome vs. pangenome guardrails (`fig2`, `fig3`, and `pangenome_synteny/` omitted in single-genome runs).
+- **CLI plot output controls**: Added `--figure-formats` (`png,pdf,svg` subset with editable Type-42 PDF and `<text>` SVG), `--no-locus-portraits`, and `--portrait-chromosomes`.
+- **Desktop Studio (`centatom gui`) scientific integrity & CLI rendering parity**: Removed all hardcoded fallback/placeholder plot arrays and random CPU animation (missing/inapplicable figures now display explicit empty states with export disabled); Figures 2, 3, and 7 now directly display and export (`SVG`/`PDF`/`PNG`/`TIFF`) the exact images produced by the CentAtom CLI plotting engine.
+- **Slim Windows x64 Portable bundle**: ~35 MB single-file distribution with a native Win32 loading progress bar launcher (`CentAtom.exe`), separate `centatom-cli.exe` terminal forwarder, static `minimap2.exe` v2.31, C sparse kernel + SciPy-free runtime fallback.
+- **Comparative engine hardening**: `centatom compare` now opens only `atoms/*.atoms.tsv.gz` files referenced by `atomize_summary.tsv`, preventing stale leftover files in reused output directories from causing errors.
+- **Decoupled manuscript repository**: Moved manuscript-specific composite figure assembly, supplementary tables, and peer-benchmark archives to [https://github.com/CongyangY/CentAtom-manuscript](https://github.com/CongyangY/CentAtom-manuscript) so `git clone` of `CentAtom` stays clean and lightweight.
+
+---
+
 ## 1.0.0 — 2026-12-02
 
 Initial public release accompanying the manuscript *"Annotation-free resolution of satellite and retrotransposon centromeres across eukaryotic pangenomes with CentAtom"*.
@@ -8,8 +20,8 @@ Initial public release accompanying the manuscript *"Annotation-free resolution 
 - **Dual-branch whole-chromosome localization (`centatom refine`)**: Combines monomer-gated tandem satellite detection (80–2,000 bp canonical 12-mer spacing check that rejects short arm microsatellites) with neighborhood 15-mer TF-IDF similarity contrast and three-segment changepoint fitting for retrotransposon-dominated chromosomes.
 - **Unsupervised dual-channel repeat library (`centatom build-lib`)**: Reconstructs circular-permutation-dereplicated tandem satellite multimers (`SAT`) alongside clustered centromeric retrotransposon consensuses (`REP`), with optional post-hoc family labeling (`--annotate-lib`).
 - **Base-pair non-overlapping repeat decomposition (`centatom atomize`)**: Splits long insertions (≥ 500 bp) out of tandem alignments so nested retrotransposons inside satellite arrays are resolved accurately with exact base-pair conservation, Jukes–Cantor divergence (`div_jc`), and template completeness.
-- **Pan-centromere comparison and publication plotting (`centatom compare` & `centatom plot`)**: Computes family-by-divergence L1 distance matrices, UPGMA/NJ trees, Mantel tests against gene distance matrices, exact within-family minimum-cost partial-flow turnover (primal–dual gap < `1e-9`), and publication-grade 300-DPI PNG + editable Type-42 Arial PDF figure suites (`fig1`–`fig6b`, `locus_portraits/`, `pangenome_synteny/`) with strict single-genome vs. pangenome guardrails.
-- **Packaging & usability**: Portable C k-mer extension (`centatom._fast_kmer`) with automatic NumPy fallback, standalone ~35 MB Windows x64 Portable Desktop Studio & CLI (`CentAtom.exe`), scalable `--threads` support, Conda/Mamba `environment.yml`, GitHub Actions CI, self-contained `examples/quickstart/` dataset, and decoupled manuscript reproduction scripts (`https://github.com/CongyangY/CentAtom-manuscript`).
+- **Pan-centromere comparison and turnover (`centatom compare` & `centatom plot`)**: Computes family-by-divergence L1 distance matrices, UPGMA/NJ trees, Mantel tests against gene distance matrices, exact within-family minimum-cost partial-flow turnover (primal–dual gap < `1e-9`), and five 300-DPI PNG + vector PDF diagnostic figure suites.
+- **Packaging & usability**: Portable C k-mer extension (`centatom._fast_kmer`) with automatic NumPy fallback, scalable `--threads` support, Conda/Mamba `environment.yml`, GitHub Actions CI, self-contained `examples/quickstart/` dataset, and parameterized manuscript reproduction workflows (`workflows/`).
 
 ---
 

@@ -197,3 +197,52 @@ def test_single_genome_vs_pangenome_manuscript_suites_and_mode_guardrails(tmp_pa
     assert (p_plot / "fig6_repeat_architecture.pdf").is_file()
     assert (p_plot / "pangenome_synteny" / "synteny_Chr1.pdf").is_file()
     assert (p_plot / "pangenome_synteny" / "synteny_Chr1.png").is_file()
+
+
+def test_plot_formats_and_portrait_flags(tmp_path):
+    from pathlib import Path
+    from centatom import cli
+
+    repo_root = Path(__file__).resolve().parent.parent
+    qdata = repo_root / "examples" / "quickstart" / "data"
+    fastas = sorted(qdata.glob("*.fa.gz"))
+    run_out = tmp_path / "base_run"
+    assert cli.main(["run", "--fasta", str(fastas[0]), "--threads", "2", "--outdir", str(run_out)]) == 0
+
+    atom_dir = run_out / "atomize"
+    comp_dir = run_out / "compare"
+    ref_dir = run_out / "refine"
+
+    svg_png_out = tmp_path / "plot_svg_png"
+    plot_module.plot_results(
+        atom_dir, comp_dir, svg_png_out, refine_dir=ref_dir, formats=("png", "svg")
+    )
+    assert (svg_png_out / "fig1_age_landscape.svg").is_file()
+    assert (svg_png_out / "fig1_age_landscape.png").is_file()
+    assert not (svg_png_out / "fig1_age_landscape.pdf").exists()
+    assert (svg_png_out / "fig6_repeat_architecture.svg").is_file()
+    assert any((svg_png_out / "locus_portraits").glob("portrait_*.svg"))
+
+    no_port_out = tmp_path / "plot_no_portraits"
+    plot_module.plot_results(
+        atom_dir, comp_dir, no_port_out, refine_dir=ref_dir, locus_portraits=False
+    )
+    assert not (no_port_out / "locus_portraits").exists()
+
+    with pytest.raises(ValueError, match="Unsupported figure format"):
+        plot_module.plot_results(atom_dir, comp_dir, tmp_path / "plot_bad", formats=("bogus",))
+
+    cli_svg_out = tmp_path / "plot_cli_svg"
+    assert cli.main([
+        "plot",
+        "--atomize-dir", str(atom_dir),
+        "--compare-dir", str(comp_dir),
+        "--refine-dir", str(ref_dir),
+        "--figure-formats", "svg",
+        "--no-locus-portraits",
+        "--outdir", str(cli_svg_out),
+    ]) == 0
+    assert (cli_svg_out / "fig1_age_landscape.svg").is_file()
+    assert not (cli_svg_out / "fig1_age_landscape.png").exists()
+    assert not (cli_svg_out / "fig1_age_landscape.pdf").exists()
+    assert not (cli_svg_out / "locus_portraits").exists()

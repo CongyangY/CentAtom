@@ -135,6 +135,15 @@ def test_gui_pipeline_runner_and_payload_end_to_end(tmp_path):
     assert (run_outdir / "CentAtom_Summary.xlsx").is_file()
     assert (run_outdir / "refine" / "refined_centromeres.bed").is_file()
 
+    assert "cli_figures" in payload
+    cli_figs = payload["cli_figures"]
+    assert len(cli_figs["locus_portrait"]) >= 1
+    assert len(cli_figs["synteny_pan"]) >= 1
+    for entries in cli_figs.values():
+        for entry in entries:
+            for ext in ("png", "pdf", "svg"):
+                assert (run_outdir / "plot" / f"{entry['stem']}.{ext}").is_file()
+
 
 def test_gui_http_server_loopback_when_permitted(tmp_path):
     try:
@@ -147,8 +156,10 @@ def test_gui_http_server_loopback_when_permitted(tmp_path):
     try:
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/system", timeout=3) as resp:
+                from centatom import __version__
+
                 info = json.loads(resp.read().decode("utf-8"))
-                assert info["version"] == "1.0.0"
+                assert info["version"] == __version__
         except (urllib.error.URLError, PermissionError, socket.error) as exc:
             # Skip socket connect assertion only if running inside a zero-network OS sandbox
             if "Operation not permitted" not in str(exc):
@@ -221,3 +232,78 @@ def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
     assert [d["chrom"] for d in p2["onion_2d_list"]] == ["ALL", "Chr1", "Chr2"]
     assert len(p2["onion_2d_list"][1]["sat_q25"]) == 20
     assert len(p2["onion_2d_list"][1]["young_pct"]) == 20
+
+
+def test_studio_html_has_no_synthetic_data_and_marks_cli_figures():
+    studio_path = Path(__file__).resolve().parent.parent / "centatom" / "gui" / "studio.html"
+    text = studio_path.read_text(encoding="utf-8")
+    forbidden = (
+        "Zavitan",
+        "IG99236",
+        "NU01954",
+        "Svevo",
+        "Math.random",
+        "Math.sin(",
+        "Math.cos(",
+        "Math.exp(",
+        "Arabidopsis Chr4",
+        "IoU = 0.998",
+        '"DEMO"',
+        "let unlockedStep = 4",
+        "accA / Chr1",
+    )
+    for token in forbidden:
+        assert token not in text, f"Unexpected hardcoded placeholder token {token!r} in studio.html"
+    assert text.count("cliRendered: true") == 3
+
+
+def test_gui_figure_file_endpoint_when_permitted(tmp_path):
+    import matplotlib.image as mpimg
+    import numpy as np
+
+    outdir = tmp_path / "run_out"
+    portraits_dir = outdir / "plot" / "locus_portraits"
+    portraits_dir.mkdir(parents=True)
+    png_path = portraits_dir / "portrait_accA_Chr1.png"
+    mpimg.imsave(png_path, np.full((6, 8, 4), [0.2, 0.4, 0.7, 1.0], dtype=float))
+
+    try:
+        server = create_server(host="127.0.0.1", port=0, workdir=tmp_path)
+    except OSError:
+        return
+    server.gui_state.outdir = outdir  # type: ignore[attr-defined]
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        try:
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/figure_file?path=locus_portraits/portrait_accA_Chr1&fmt=png",
+                timeout=3,
+            ) as resp:
+                assert resp.status == 200
+                assert resp.headers.get("Content-Type", "").startswith("image/png")
+                body = resp.read()
+                assert body.startswith(b"\x89PNG")
+
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/figure_file?path=locus_portraits/portrait_accA_Chr1&fmt=tiff&download=1",
+                timeout=3,
+            ) as resp:
+                assert resp.status == 200
+                tiff_bytes = resp.read()
+                assert tiff_bytes[:4] in (b"II*\x00", b"MM\x00*")
+            assert (outdir / "studio_exports" / "CentAtom_portrait_accA_Chr1.tiff").is_file()
+
+            with pytest.raises(urllib.error.HTTPError) as exc_info:
+                urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/figure_file?path=../../etc/passwd&fmt=png",
+                    timeout=3,
+                )
+            assert exc_info.value.code == 400
+        except (urllib.error.URLError, PermissionError, socket.error) as exc:
+            if "Operation not permitted" not in str(exc):
+                raise
+    finally:
+        server.shutdown()
+        server.server_close()

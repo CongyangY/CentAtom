@@ -60,8 +60,12 @@ _MANTEL_METHODS = {
 }
 
 
+_OUTPUT_FORMATS = ("png", "pdf")
+_ALLOWED_FORMATS = ("png", "pdf", "svg")
+
+
 def _save(fig, output, stem):
-    for suffix in ("png", "pdf"):
+    for suffix in _OUTPUT_FORMATS:
         fig.savefig(output / f"{stem}.{suffix}", dpi=300 if suffix == "png" else None)
     plt.close(fig)
 
@@ -960,11 +964,44 @@ With one reference interval and an inferred core, **IoU** is intersection width 
 - **`locus_portraits/portrait_<sample>_<chrom>.{png,pdf}`** (emitted when underlying FASTA sequences are accessible): 4-track single-locus structural portrait combining (A) a 45°-rotated triangular `k-mer` TF-IDF cosine self-similarity heatmap (`Lag (Mb)`), (B) raw window signal and changepoint step fit, (C) zoomed core subfamily barcode, and (D) per-atom `dJC` divergence scatter with running median and interquartile ribbon.
 - **`pangenome_synteny/synteny_<chrom>.{png,pdf}`** (emitted strictly in multi-sample pangenome mode for homologous chromosomes with ≥ 2 accessions and accessible FASTAs): combines (A) repeat-distance UPGMA tree, (B) midpoint-aligned physical repeat barcodes joined by reciprocal-best sequence synteny (gray) and inversion (terracotta) Bézier ribbons, and (C) shared-scale unnormalized physical `dJC` histograms. Single-genome runs omit pangenome distance, turnover, and synteny plots to avoid artificial cross-chromosome comparisons.
 
+### Plotting Output Controls | 出图格式与单基因座肖像控制参数
+
+- `--figure-formats png,pdf,svg`: Select any comma-separated subset of `png` (300 DPI), `pdf` (editable Type-42 Arial vector), and `svg` (editable Arial `<text>`). Defaults to `png,pdf`.
+- `--no-locus-portraits` / `--portrait-chromosomes`: Skip per-locus self-similarity portraits (`locus_portraits/`) on very large genomes to save runtime, or restrict portraits to specific comma-separated chromosomes.
+
 """
 
 
-def plot_results(atomize_dir, compare_dir, outdir, *, refine_dir=None, truth_bed=None, chromosomes=None):
+def _normalize_formats(formats) -> tuple[str, ...]:
+    if isinstance(formats, str):
+        items = [tok.strip().lower() for tok in formats.split(",") if tok.strip()]
+    else:
+        items = [str(tok).strip().lower() for tok in formats if str(tok).strip()]
+    seen: list[str] = []
+    for fmt in items:
+        if fmt not in _ALLOWED_FORMATS:
+            raise ValueError(f"Unsupported figure format '{fmt}'; expected subset of {', '.join(_ALLOWED_FORMATS)}")
+        if fmt not in seen:
+            seen.append(fmt)
+    if not seen:
+        raise ValueError("At least one figure format must be specified (subset of png, pdf, svg)")
+    return tuple(seen)
+
+
+def plot_results(
+    atomize_dir,
+    compare_dir,
+    outdir,
+    *,
+    refine_dir=None,
+    truth_bed=None,
+    chromosomes=None,
+    formats=("png", "pdf"),
+    locus_portraits: bool = True,
+    portrait_chromosomes=None,
+):
     """Render publication-grade CentAtom figures with mode-aware and data-availability guardrails."""
+    from . import plot_manuscript
     from .plot_manuscript import (
         render_locus_portraits_if_sequences_present,
         render_monomer_periodicity_if_present,
@@ -972,6 +1009,7 @@ def plot_results(atomize_dir, compare_dir, outdir, *, refine_dir=None, truth_bed
         render_repeat_architecture_figure,
     )
 
+    fmt_tuple = _normalize_formats(formats)
     output = Path(outdir)
     output.mkdir(parents=True, exist_ok=True)
     atomize_path = Path(atomize_dir)
@@ -984,27 +1022,51 @@ def plot_results(atomize_dir, compare_dir, outdir, *, refine_dir=None, truth_bed
     if not cores:
         raise ValueError("atomize_summary.tsv contains no cores to plot")
 
+    if isinstance(portrait_chromosomes, str):
+        portrait_chromosomes = portrait_chromosomes.split(",")
+    portrait_chrom_set = (
+        {chrom.strip() for chrom in portrait_chromosomes if chrom.strip()}
+        if portrait_chromosomes
+        else set()
+    )
+    if portrait_chrom_set:
+        available = {chrom for _, chrom in cores}
+        if unknown := portrait_chrom_set - available:
+            raise ValueError(f"Unknown chromosomes for locus portraits: {', '.join(sorted(unknown))}")
+
     multi_sample = len({sample for sample, _ in cores}) >= 2
     truth_intervals = _bed_intervals(truth_bed)
 
-    with plt.rc_context(_STYLE):
-        _age_figure(cores, cluster_labels, output)
-        if multi_sample:
-            _distance_figure(compare_dir, output, chromosomes)
-            _flux_figure(compare_dir, output, cores, cluster_labels)
-        _spatial_figure(cores, core_extents, refine_dir, truth_bed, output)
-        _gradient_figure(cores, core_extents, output)
+    global _OUTPUT_FORMATS
+    prev_plot_formats = _OUTPUT_FORMATS
+    prev_ms_formats = plot_manuscript._OUTPUT_FORMATS
+    _OUTPUT_FORMATS = fmt_tuple
+    plot_manuscript._OUTPUT_FORMATS = fmt_tuple
+    try:
+        with plt.rc_context(_STYLE):
+            _age_figure(cores, cluster_labels, output)
+            if multi_sample:
+                _distance_figure(compare_dir, output, chromosomes)
+                _flux_figure(compare_dir, output, cores, cluster_labels)
+            _spatial_figure(cores, core_extents, refine_dir, truth_bed, output)
+            _gradient_figure(cores, core_extents, output)
 
-    if any(cores.values()):
-        render_repeat_architecture_figure(cores, core_extents, cluster_labels, truth_intervals, output)
-        render_monomer_periodicity_if_present(cores, atomize_path, output)
-        render_locus_portraits_if_sequences_present(
-            cores, core_extents, cluster_labels, atomize_path, refine_dir, truth_intervals, output
-        )
-        if multi_sample:
-            render_pangenome_synteny_if_applicable(
-                cores, core_extents, cluster_labels, atomize_path, compare_dir, refine_dir, output
-            )
+        if any(cores.values()):
+            render_repeat_architecture_figure(cores, core_extents, cluster_labels, truth_intervals, output)
+            render_monomer_periodicity_if_present(cores, atomize_path, output)
+            if locus_portraits:
+                p_cores = {k: v for k, v in cores.items() if k[1] in portrait_chrom_set} if portrait_chrom_set else cores
+                p_extents = {k: v for k, v in core_extents.items() if k[1] in portrait_chrom_set} if portrait_chrom_set else core_extents
+                render_locus_portraits_if_sequences_present(
+                    p_cores, p_extents, cluster_labels, atomize_path, refine_dir, truth_intervals, output
+                )
+            if multi_sample:
+                render_pangenome_synteny_if_applicable(
+                    cores, core_extents, cluster_labels, atomize_path, compare_dir, refine_dir, output
+                )
+    finally:
+        _OUTPUT_FORMATS = prev_plot_formats
+        plot_manuscript._OUTPUT_FORMATS = prev_ms_formats
 
     (output / "FIGURE_GUIDE.md").write_text(_FIGURE_GUIDE, encoding="utf-8")
     return output

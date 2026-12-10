@@ -20,7 +20,7 @@
 
 > [!TIP]
 > ### 📦 免配置 ZIP 软件包直接下载（无需安装 `git` 或配置环境！）
-> * **🪟 Windows 10/11 免安装双击桌面版 & CMD 命令行一体包 (`CentAtom-v1.0.0-Windows-x64-Portable.zip`)**：[**👉 前往 GitHub Releases 直接下载最新 Windows 免安装 `.ZIP` 包**](https://github.com/CongyangY/CentAtom/releases/latest)
+> * **🪟 Windows 10/11 免安装双击桌面版 & CMD 命令行一体包 (`CentAtom-v1.1.0-Windows-x64-Portable.zip`)**：[**👉 前往 GitHub Releases 直接下载最新 Windows 免安装 `.ZIP` 包**](https://github.com/CongyangY/CentAtom/releases/latest)
 >   * **图形界面点选即用（全程无黑框）**：下载解压后直接双击 **`CentAtom.exe`** 即可打开纯图形化工作台。包内已预置官方静态编译 `minimap2.exe` (v2.31) 与 C 语言 k-mer 加速扩展，**无需安装 Python、Conda、WSL，也无需配置任何环境变量**。
 >   * **Windows `CMD` / PowerShell 命令行支持**：同目录下附带 **`centatom-cli.exe`**，可在 `CMD` 中直接执行 `centatom-cli.exe run --fasta ...` 等全部子命令。
 > * **📁 源码 `.ZIP` 压缩包下载（适合未安装 `git` 的 Linux / macOS / Python 用户）**：[**👉 直接下载源码 `.ZIP` 压缩包**](https://github.com/CongyangY/CentAtom/archive/refs/heads/main.zip) *（或使用下方的 `git clone`、`conda`、`pip` 方式安装）。*
@@ -37,7 +37,7 @@
 3. **碱基级零重叠嵌套重复拆解 (`centatom atomize`)**
    - 将每条着丝粒严格划分为互不重叠（0-bp overlap）的物理片段；自动切分串联卫星比对内部 ≥ 500 bp 的长片段插入，使嵌套在卫星阵列内部的亲着丝粒逆转座子（如 *ATHILA*、*CRR*）被准确归属到各自的 `REP` 家族，而非被两侧卫星序列吞没掩盖。
 4. **家族约束部分流周转定量与出版级图谱 (`centatom compare` & `centatom plot`)**
-   - 计算簇 × 分化度（`div_jc`）未归一化物理质量谱、L1 距离矩阵、UPGMA/NJ 进化树、相对宿主核基因树的双侧 Mantel 置换检验、家族内精确最小费用部分流周转（原对偶间隙 < `1e-9`），并自动输出 5 套 300-DPI PNG + 矢量 PDF 诊断图谱及中英双语导读文档 `FIGURE_GUIDE.md`。
+   - 计算簇 × 分化度（`div_jc`）未归一化物理质量谱、L1 距离矩阵、UPGMA/NJ 进化树、相对宿主核基因树的双侧 Mantel 置换检验、家族内精确最小费用部分流周转（原对偶间隙 < `1e-9`），并按单基因组与泛基因组严格门控自动输出全套发表级图谱（`fig1`–`fig6b`、`locus_portraits/` 45° 自相似肖像图以及 `pangenome_synteny/` 进化树-共线性-散度三联主图，支持 300-DPI PNG、Type-42 可编辑 Arial PDF 及可选 SVG）及中英双语导读文档 `FIGURE_GUIDE.md`。
 5. **交互式桌面可视化工作台 (`centatom gui` / `CentAtom.exe`)**
    - 内置中英双语（**English | 中文**）一键切换的图形化工作台：支持单物种与跨物种多文件框选 / 整文件夹一键批量导入、自动锁定本机硬件上限的 CPU 核数滑块、运行时实时进度/耗时/CPU 占用率/内存与四步状态监控、8 套顶刊配色方案、每张图右上角 **`?` 读图指南**、全画布自由拖拽移动与双击原地改字的 **100% Arial 真矢量画布**，以及 **`SVG` / `Type-42 PDF` / `300-DPI PNG` / `300-DPI TIFF` / `Excel (.xlsx)`** 一键导出。
 
@@ -47,8 +47,8 @@
 
 ### 方式一：Windows 免安装便携 `.ZIP` 包（双击图形界面 + `CMD` 命令行双用）
 
-1. 从 [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest) 下载 **`CentAtom-v1.0.0-Windows-x64-Portable.zip`**。
-2. 将压缩包完整解压至任意本地目录（例如 `D:\CentAtom`，极简轻量布局，解压后仅约 30 MB）。
+1. 从 [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest) 下载 **`CentAtom-v1.1.0-Windows-x64-Portable.zip`**。
+2. 将压缩包完整解压至任意本地目录（例如 `D:\CentAtom`，极简轻量布局，解压后仅约 35 MB）。
 3. **图形界面点选运行**：直接双击 **`CentAtom.exe`** 即可启动可视化工作台（瞬间弹出动态进度条加载画面，后台静默初始化单文件引擎，全程零黑框）。
 4. **Windows `CMD` 或 PowerShell 命令行运行**：在该文件夹打开 `cmd.exe`，直接运行 `centatom-cli.exe --help` 即可调用全部命令行功能（内置 `bin\minimap2.exe` 会被自动识别）。
 
@@ -93,9 +93,9 @@ python -m pytest -q
   ```bash
   bash examples/quickstart/run_quickstart.sh
   ```
-- **Windows `CMD` 命令行运行（使用免安装包 `CentAtom.exe` 或 `centatom` 命令）**：
+- **Windows `CMD` 命令行运行（使用免安装包 `centatom-cli.exe` 或 `centatom` 命令）**：
   ```cmd
-  CentAtom.exe run --manifest examples\quickstart\panel.tsv --outdir examples\quickstart\output --window-bp 20000 --refine-mode auto --annotate-lib examples\quickstart\known_repeats.fa --reference-samples accA --truth-bed examples\quickstart\truth_centromeres.bed --threads 2
+  centatom-cli.exe run --manifest examples\quickstart\panel.tsv --outdir examples\quickstart\output --window-bp 20000 --refine-mode auto --annotate-lib examples\quickstart\known_repeats.fa --reference-samples accA --truth-bed examples\quickstart\truth_centromeres.bed --threads 2
   ```
 - **可视化桌面工作台运行（Windows / macOS / Linux）**：
   ```bash
@@ -139,7 +139,7 @@ python -m pytest -q
   ```
 - **Windows `CMD` 命令行 (`cmd.exe`)**：
   ```cmd
-  CentAtom.exe refine --fasta D:\Genomes\assembly.fa.gz --coarse-locator native --top-candidates 3 --threads 4 --outdir D:\Results\results_refine
+  centatom-cli.exe refine --fasta D:\Genomes\assembly.fa.gz --coarse-locator native --top-candidates 3 --threads 4 --outdir D:\Results\results_refine
   ```
 
 - `--coarse-locator auto`（默认）在序列长度 > 70 Mb 时自动启用两阶段全染色体扫描；`--coarse-locator native` 在任意序列长度下强制启用全染色体定位；`--coarse-locator none` 直接对预裁剪窗口做精修。
@@ -176,7 +176,7 @@ accC	Chr1	genomes/accC.fa.gz	Chr1
   ```
 - **Windows `CMD` 命令行 (`cmd.exe`)**：
   ```cmd
-  CentAtom.exe run --manifest panel.tsv --outdir pangenome_out --threads 8 --library-records accA/Chr1,accB/Chr1 --sensitivity sensitive --reference-samples accA
+  centatom-cli.exe run --manifest panel.tsv --outdir pangenome_out --threads 8 --library-records accA/Chr1,accB/Chr1 --sensitivity sensitive --reference-samples accA
   ```
 
 #### 3. 独立模块化子命令一览
@@ -192,7 +192,12 @@ accC	Chr1	genomes/accC.fa.gz	Chr1
 | `centatom compare` | 物理分化度谱、L1 距离、UPGMA/NJ 树、Mantel 检验与最小费用部分流 | `pairwise_distances.tsv`、`turnover_by_sample.tsv`、`turnover_by_cluster.tsv` |
 | `centatom plot` | 按模式严格把关输出论文同款 300-DPI PNG + 可编辑 Arial 矢量 PDF 图谱与读图指南 | `fig1`–`fig6b`、`locus_portraits/`、`pangenome_synteny/`、`FIGURE_GUIDE.md` |
 
-运行 `centatom <子命令> --help`（或 `CentAtom.exe <子命令> --help`）可查看全部详细参数说明。
+- 出图格式与单基因座肖像控制参数（适用于 `plot` 与 `run`）：
+  - `--figure-formats png,pdf,svg`：自定义逗号分隔的导出格式组合（可选 `png`、`pdf`、`svg`，默认为 `png,pdf`）。
+  - `--no-locus-portraits`：跳过单基因座 45° 自相似肖像图（`locus_portraits/`）渲染，以加快超大型基因组出图速度。
+  - `--portrait-chromosomes`：仅对逗号分隔的指定染色体绘制 `locus_portraits/` 肖像图。
+
+运行 `centatom <子命令> --help`（或 `centatom-cli.exe <子命令> --help`）可查看全部详细参数说明。
 
 ### 宿主核基因距离矩阵输入 (`--gene-dist`)
 

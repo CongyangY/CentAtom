@@ -169,7 +169,11 @@ def _read_atoms(atomize_dir):
     if len(set(cores)) != len(cores) or not cores:
         raise ValueError(f"Expected unique sample/chromosome pairs in {summary_path}")
     by_core = {key: {} for key in cores}
-    for path in sorted((atomize_dir / "atoms").glob("*.atoms.tsv.gz")):
+    atoms_dir = atomize_dir / "atoms"
+    for sample, chrom in cores:
+        path = atoms_dir / f"{sample}_{chrom}.atoms.tsv.gz"
+        if not path.is_file():
+            raise ValueError(f"Missing atom file for {(sample, chrom)}: {path}")
         with gzip.open(path, "rt", newline="") as handle:
             for row in csv.DictReader(handle, delimiter="\t"):
                 key = row["sample"], row["chrom"]
