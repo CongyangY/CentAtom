@@ -9,9 +9,8 @@ $DistDir   = Join-Path $RepoRoot "dist"
 
 New-Item -ItemType Directory -Force -Path $VendorBin | Out-Null
 # Ensure centatom\bin has no stale duplicate minimap2.exe before pip install
-if (Test-Path $PkgBin) {
-    Get-ChildItem -Path $PkgBin -File -ErrorAction SilentlyContinue | Remove-Item -Force
-}
+$StaleMm2 = Join-Path $PkgBin "minimap2.exe"
+if (Test-Path $StaleMm2) { Remove-Item -LiteralPath $StaleMm2 -Force }
 
 $MingwBin = "C:\msys64\mingw64\bin"
 if (-not (Test-Path (Join-Path $MingwBin "gcc.exe"))) {
@@ -23,12 +22,10 @@ $Mm2Exe = Join-Path $VendorBin "minimap2.exe"
 if (-not (Test-Path $Mm2Exe)) {
     $Mm2Ver = "2.31"
     $Mm2Url = "https://github.com/lh3/minimap2/releases/download/v$Mm2Ver/minimap2-$Mm2Ver.tar.bz2"
-    $TarTmp = Join-Path $env:TEMP "minimap2-$Mm2Ver.tar.bz2"
-    $ExtTmp = Join-Path $env:TEMP "minimap2_src_$Mm2Ver"
+    $ExtTmp = [IO.Directory]::CreateTempSubdirectory("centatom-mm2-").FullName
+    $TarTmp = Join-Path $ExtTmp "minimap2-$Mm2Ver.tar.bz2"
     Write-Host "[1/5] Downloading official minimap2 v$Mm2Ver source and compiling stripped static minimap2.exe..."
     Invoke-WebRequest -Uri $Mm2Url -OutFile $TarTmp
-    if (Test-Path $ExtTmp) { Remove-Item -Recurse -Force $ExtTmp }
-    New-Item -ItemType Directory -Force -Path $ExtTmp | Out-Null
     tar -xjf $TarTmp -C $ExtTmp
 
     $SrcDir = Join-Path $ExtTmp "minimap2-$Mm2Ver"
@@ -49,6 +46,7 @@ if (-not (Test-Path $Mm2Exe)) {
     finally {
         Pop-Location
         $env:PATH = $OldPath
+        Remove-Item -LiteralPath $ExtTmp -Recurse -Force
     }
 }
 
@@ -76,6 +74,7 @@ Write-Host "Bundled minimap2 version:" (& $Mm2Exe --version)
 
 # 2. Build & install CentAtom (compiled C _fast_kmer.pyd) + slim single-file PyInstaller engine
 Push-Location $RepoRoot
+$BuildTemp = [IO.Directory]::CreateTempSubdirectory("centatom-build-").FullName
 try {
     Write-Host "[2/5] Installing CentAtom (with C extension), psutil, Pillow, and PyInstaller..."
     python -m pip install --upgrade pip wheel setuptools pyinstaller Pillow psutil
@@ -83,13 +82,13 @@ try {
     python -c "import pathlib, shutil, sysconfig; sp = pathlib.Path(sysconfig.get_paths()['platlib']) / 'centatom'; [shutil.copy2(p, 'centatom') for p in sp.glob('_fast_kmer*.pyd')]; import centatom._fast_kmer as fk; print('Verified compiled C extension:', fk.__file__)"
 
     Write-Host "[3/5] Building slim single-file centatom-engine.exe via PyInstaller..."
-    if (Test-Path $DistDir) { Remove-Item -Recurse -Force $DistDir }
-    python -m PyInstaller "packaging\windows\CentAtom.spec" --noconfirm --clean
+    New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
+    python -m PyInstaller "packaging\windows\CentAtom.spec" --distpath $BuildTemp --noconfirm --clean
 
-    $EngineBuilt = Join-Path $DistDir "centatom-engine.exe"
+    $EngineBuilt = Join-Path $BuildTemp "centatom-engine.exe"
     if (-not (Test-Path $EngineBuilt)) { throw "centatom-engine.exe was not produced by PyInstaller!" }
 
-    $BundleDir = Join-Path $DistDir "CentAtom"
+    $BundleDir = Join-Path $BuildTemp "CentAtom"
     $BundleBin = Join-Path $BundleDir "bin"
     New-Item -ItemType Directory -Force -Path $BundleBin | Out-Null
 
@@ -117,12 +116,14 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "centatom-cli.exe --version failed with exit code $LASTEXITCODE" }
     $ErrorActionPreference = "Stop"
 
-    $SmokeOut = Join-Path $env:TEMP "centatom_win_gui_smoke"
-    if (Test-Path $SmokeOut) { Remove-Item -Recurse -Force $SmokeOut }
+    $SmokeOut = Join-Path $BuildTemp "gui-smoke"
     $DemoFaA = Join-Path $RepoRoot "examples\quickstart\data\accA_Chr1.fa.gz"
     $DemoFaB = Join-Path $RepoRoot "examples\quickstart\data\accB_Chr1.fa.gz"
 
-    $GuiPort = 18947
+    $Listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $Listener.Start()
+    $GuiPort = $Listener.LocalEndpoint.Port
+    $Listener.Stop()
     $GuiProc = Start-Process -FilePath $GuiExe -ArgumentList @("gui", "--port", "$GuiPort", "--no-browser") -PassThru
     try {
         $SysInfo = $null
@@ -173,9 +174,9 @@ try {
     }
     finally {
         if ($GuiProc -and -not $GuiProc.HasExited) {
-            Stop-Process -Id $GuiProc.Id -Force -ErrorAction SilentlyContinue
+            $GuiProc.Kill($true)  # Only this launcher and its descendants.
+            $GuiProc.WaitForExit()
         }
-        Get-Process -Name "centatom-engine" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     }
 
     # 5. Create portable ZIP archive
@@ -189,4 +190,5 @@ try {
 }
 finally {
     Pop-Location
+    Remove-Item -LiteralPath $BuildTemp -Recurse -Force
 }

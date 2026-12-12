@@ -25,10 +25,11 @@ import numpy as np
 
 from .. import __version__
 from ..atomize import atomize_sources
-from ..compare import compare_atoms
+from ..compare import METHODS, compare_atoms
 from ..fast_kmer import _fast_kmer
 from ..io_utils import (
     SequenceSource,
+    _validate_sources,
     check_minimap2_status,
     fasta_sources,
     load_sequences,
@@ -691,15 +692,96 @@ class _GuiState:
                 "payload": self.payload,
             }
 
+    def next_outdir(self, mode: str) -> Path:
+        prefix = "Pangenome" if mode == "cross" else "Run"
+        index = 1
+        while os.path.lexists(path := self.default_workdir / f"{prefix}_{index:02d}"):
+            index += 1
+        return path
+
+    def _prepare_output(self, requested: Path | None, inputs: list[Path]) -> Path:
+        if requested is None:
+            # Reserve the next number even if another desktop instance is running.
+            while True:
+                outdir = self.next_outdir(self.mode)
+                try:
+                    outdir.mkdir(parents=True)
+                    return outdir
+                except FileExistsError:
+                    continue
+
+        outdir = requested.resolve()
+        if (requested.is_symlink() or outdir.parent == outdir
+                or any(p.resolve().is_relative_to(outdir) for p in (Path.home(), Path.cwd()))):
+            raise ValueError(f"Unsafe output directory: {requested}")
+        if any(p.absolute().is_relative_to(outdir) or p.resolve().is_relative_to(outdir) for p in inputs):
+            raise ValueError("Input FASTA must be outside the output directory.")
+
+        # Remove only generated files, even when a user also keeps notes under plot/ etc.
+        formats = ("png", "pdf", "svg")
+        figures = ("fig1_age_landscape", "fig2_distance_and_tree", "fig3_turnover_flux",
+                   "fig4_spatial_refinement", "fig5_spatial_age_gradient", "fig6_repeat_architecture",
+                   "fig6b_monomer_periodicity")
+        generated = {
+            ".": ("run_manifest.json", "core_manifest.tsv", "CentAtom_Summary.xlsx"),
+            "refine": ("refined_centromeres.bed", "coarse_candidates.bed", "refine_summary.tsv",
+                       "window_profiles.tsv.gz", "coarse_window_profiles.tsv.gz", "studio_locus_cache.json"),
+            "build-lib": ("centatom_lib.fa", "centatom_lib_meta.tsv", "build_lib_stats.json"),
+            "atomize": ("atomize_summary.tsv", "minimap2.log"),
+            "atomize/atoms": ("*.atoms.tsv.gz",),
+            "compare": ("distance_matrices.npz", "pairwise_distances.tsv", "ordination.tsv",
+                        "turnover_by_sample.tsv", "turnover_by_cluster.tsv", "turnover_by_cluster_age.tsv",
+                        "mantel_pairs.tsv", "mantel_vs_gene.tsv"),
+            "compare/trees": [f"{method}.{ext}" for method in METHODS for ext in ("nwk", "nj.nwk")],
+            "plot": ("FIGURE_GUIDE.md", "recent_burst_summary.tsv", "spatial_age_bins.tsv",
+                     "spatial_age_center_edge.tsv", *(f"{stem}.{ext}" for stem in figures for ext in formats)),
+            "plot/locus_portraits": [f"portrait_*.{ext}" for ext in formats],
+            "plot/pangenome_synteny": [f"synteny_*.{ext}" for ext in formats],
+        }
+        for sub in (*generated, "studio_exports"):
+            folder = outdir / sub
+            if folder.is_symlink() or folder.resolve() != folder or (folder.exists() and not folder.is_dir()):
+                raise ValueError(f"Unsafe output folder: {folder}")
+        outdir.mkdir(parents=True, exist_ok=True)
+        for sub, patterns in generated.items():
+            for pattern in patterns:
+                for path in (outdir / sub).glob(pattern):
+                    path.unlink()
+        return outdir
+
     def start_job(self, config: dict):
         with self.lock:
             if self.running:
                 raise RuntimeError("A CentAtom pipeline run is already in progress.")
-            max_cpu = max(1, os.cpu_count() or 1)
-            self.running = True
+            mode = config.get("mode", "single")
+            threads = int(config.get("threads", 1))
+            if threads < 1:
+                raise ValueError("Threads must be a positive integer.")
+            if mode == "cross":
+                paths = config.get("fastas")
+                if not isinstance(paths, list) or len(paths) < 2:
+                    raise ValueError("Cross-Species / Pangenome mode requires at least 2 FASTA files.")
+            elif mode == "single":
+                if not _clean_path_str(config.get("fasta")):
+                    raise ValueError("Please select an input Genome FASTA file.")
+                paths = [config.get("fasta")]
+            else:
+                raise ValueError(f"Unknown run mode: {mode}")
+            files = [Path(_clean_path_str(p)).expanduser() for p in paths]
+            for path in files:
+                if not path.is_file():
+                    raise FileNotFoundError(f"Input FASTA file not found: {path}")
+            if len({p.resolve() for p in files}) != len(files):
+                raise ValueError("Please select distinct FASTA files.")
+            ref = _clean_path_str(config.get("ref_fasta")) if mode == "cross" else ""
+            ref_path = str(Path(ref).expanduser().resolve()) if ref else ""
+            raw_out = _clean_path_str(config.get("outdir"))
+            requested = Path(raw_out).expanduser() if raw_out else None
+
             self.run_id += 1
-            self.mode = config.get("mode", "single")
-            self.threads = max(1, min(max_cpu, int(config.get("threads", 1))))
+            self.mode = mode
+            self.threads = min(os.cpu_count() or 1, threads)
+            self.outdir = None
             self.started_at = time.perf_counter()
             self.elapsed_sec = 0.0
             self.overall_pct = 5
@@ -713,8 +795,9 @@ class _GuiState:
             ]
             self.payload = None
 
-        worker = threading.Thread(target=self._run_worker, args=(config,), daemon=True)
-        worker.start()
+            worker = threading.Thread(target=self._run_worker, args=(files, ref_path, requested), daemon=True)
+            worker.start()
+            self.running = True
 
     @staticmethod
     def _is_organelle_record(record_name: str) -> bool:
@@ -763,45 +846,25 @@ class _GuiState:
                 )
         if not raw_sources:
             raise ValueError("No valid FASTA sequences were provided.")
-        return raw_sources, path_to_sample
+        return _validate_sources(raw_sources), path_to_sample
 
-    def _run_worker(self, config: dict):
-        from threadpoolctl import threadpool_limits
-
-        for key in (
-            "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
-            "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS", "NUMEXPR_NUM_THREADS",
-        ):
-            os.environ[key] = "1"
-
+    def _run_worker(self, files: list[Path], ref_path: str, requested: Path | None):
         try:
-            raw_out = _clean_path_str(config.get("outdir") or "")
-            outdir = Path(raw_out).expanduser().resolve() if raw_out else (self.default_workdir / "Run_01").resolve()
-            outdir.mkdir(parents=True, exist_ok=True)
-            # Clean any leftover stage folders from an earlier run in the same output directory
-            for stage_sub in ("refine", "build-lib", "atomize", "compare", "plot"):
-                sub_path = outdir / stage_sub
-                if sub_path.exists():
-                    shutil.rmtree(sub_path, ignore_errors=True)
-            for stale_file in ("core_manifest.tsv", "run_manifest.json", "CentAtom_Summary.xlsx"):
-                (outdir / stale_file).unlink(missing_ok=True)
+            from threadpoolctl import threadpool_limits
+
+            for key in (
+                "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS", "NUMEXPR_NUM_THREADS",
+            ):
+                os.environ[key] = "1"
+
+            sources, path_to_sample = self._prepare_sources(files)
+            ref_sample = path_to_sample.get(ref_path)
+            if ref_path and not ref_sample:
+                raise ValueError("Reference FASTA must be one of the input files.")
+            outdir = self._prepare_output(requested, files)
             with self.lock:
                 self.outdir = outdir
-
-            if config.get("mode") == "cross":
-                raw_files = [Path(_clean_path_str(x)) for x in config.get("fastas", []) if _clean_path_str(x)]
-                if len(raw_files) < 2:
-                    raise ValueError("Cross-Species / Pangenome mode requires at least 2 FASTA files.")
-            else:
-                single_fa = _clean_path_str(config.get("fasta", ""))
-                if not single_fa:
-                    raise ValueError("Please select an input Genome FASTA file.")
-                raw_files = [Path(single_fa)]
-
-            sources, path_to_sample = self._prepare_sources(raw_files)
-            ref_clean = _clean_path_str(config.get("ref_fasta", ""))
-            ref_path = str(Path(ref_clean).expanduser().resolve()) if ref_clean else ""
-            ref_sample = path_to_sample.get(ref_path)
 
             threads = self.threads
             with threadpool_limits(limits=1, user_api="blas"):
@@ -887,7 +950,7 @@ class _GuiState:
                     json.dumps(
                         {
                             "version": __version__,
-                            "gui_mode": config.get("mode", "single"),
+                            "gui_mode": self.mode,
                             "threads": threads,
                             "stage_seconds": {
                                 "refine": round(d1, 3),
@@ -981,6 +1044,17 @@ def create_server(
                 return {}
             return json.loads(self.rfile.read(length).decode("utf-8"))
 
+        def _local_request(self):
+            port = self.server.server_port
+            host = self.headers.get("Host", "").lower()
+            origin = self.headers.get("Origin")
+            if (host in (f"127.0.0.1:{port}", f"localhost:{port}")
+                    and (origin is None or origin.lower() == f"http://{host}")
+                    and self.headers.get("Sec-Fetch-Site", "none") in ("none", "same-origin")):
+                return True
+            self._send_json({"error": "Expected a local same-origin request."}, HTTPStatus.FORBIDDEN)
+            return False
+
         def do_GET(self):
             self._touch()
             path = self.path.split("?", 1)[0]
@@ -1005,8 +1079,8 @@ def create_server(
                     "minimap2_path": mm2_path or "",
                     "minimap2_version": mm2_ver,
                     "fast_kmer": bool(_fast_kmer is not None),
-                    "default_outdir": str((default_out / "Run_01").resolve()),
-                    "default_cross_outdir": str((default_out / "Pangenome_01").resolve()),
+                    "default_outdir": str(gui_state.next_outdir("single")),
+                    "default_cross_outdir": str(gui_state.next_outdir("cross")),
                     "demo_single_fasta": demo_single,
                     "demo_cross_fastas": demo_cross,
                 })
@@ -1016,6 +1090,8 @@ def create_server(
                 self._send_json(gui_state.snapshot())
                 return
 
+            if path in ("/api/download_xlsx", "/api/figure_file") and not self._local_request():
+                return
             if path == "/api/download_xlsx":
                 snap = gui_state.snapshot()
                 outdir = Path(snap["outdir"]) if snap["outdir"] else None
@@ -1115,6 +1191,8 @@ def create_server(
             self.send_error(HTTPStatus.NOT_FOUND)
 
         def do_POST(self):
+            if not self._local_request():
+                return
             path = self.path.split("?", 1)[0]
             if path == "/api/client_closed":
                 # Read and discard body, then check after 5s whether window truly closed (vs F5 reload)
@@ -1162,6 +1240,8 @@ def create_server(
                 try:
                     fmt = str(body.get("format", "svg")).lower()
                     plot_id = re.sub(r"[^A-Za-z0-9_-]+", "_", str(body.get("plot_id", "figure")))
+                    locus = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(body.get("locus") or "ALL"))
+                    filename = f"CentAtom_{plot_id}_{locus}_Arial.{fmt}"
                     svg_markup = str(body.get("svg_markup", ""))
                     raw = render_svg_to_format(svg_markup, fmt, dpi=300)
 
@@ -1169,7 +1249,7 @@ def create_server(
                     if snap["outdir"]:
                         exp_dir = Path(snap["outdir"]) / "studio_exports"
                         exp_dir.mkdir(parents=True, exist_ok=True)
-                        (exp_dir / f"CentAtom_{plot_id}_Arial.{fmt}").write_bytes(raw)
+                        (exp_dir / filename).write_bytes(raw)
 
                     mime = {
                         "svg": "image/svg+xml; charset=utf-8",
@@ -1177,7 +1257,6 @@ def create_server(
                         "png": "image/png",
                         "tiff": "image/tiff",
                     }.get(fmt, "application/octet-stream")
-                    filename = f"CentAtom_{plot_id}_Arial.{fmt}"
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", mime)
                     self.send_header("Content-Disposition", f'attachment; filename="{filename}"')

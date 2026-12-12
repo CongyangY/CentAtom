@@ -9,7 +9,8 @@ PLATLIB = Path(sysconfig.get_paths()["platlib"])
 
 datas = [
     (str(ROOT / "centatom" / "gui" / "studio.html"), "centatom/gui"),
-    (str(ROOT / "examples" / "quickstart"), "examples/quickstart"),
+    *[(str(ROOT / "examples" / "quickstart" / "data" / f"acc{sample}_Chr1.fa.gz"),
+       "examples/quickstart/data") for sample in "ABC"],
     (str(ROOT / "LICENSE"), "."),
 ]
 

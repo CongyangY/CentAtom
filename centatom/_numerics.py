@@ -71,7 +71,7 @@ class csr_matrix:
             and isinstance(arg1[1], (int, np.integer))
         ):
             m, n = int(arg1[0]), int(arg1[1])
-            dt = np.dtype(dtype or np.float32)
+            dt = np.dtype(dtype or np.float64)
             self.shape = (m, n)
             self.data = np.empty(0, dtype=dt)
             self.indices = np.empty(0, dtype=np.int32)
@@ -122,7 +122,7 @@ class csr_matrix:
             self.indptr = indptr
             return
 
-        arr = np.asarray(arg1, dtype=dtype if dtype is not None else np.float32)
+        arr = np.asarray(arg1, dtype=dtype)
         if arr.ndim == 1:
             arr = arr[None, :]
         m, n = arr.shape
@@ -149,6 +149,23 @@ class csr_matrix:
 
     def tocsr(self) -> csr_matrix:
         return self
+
+    def mean(self, axis=None, dtype=None):
+        """Include implicit zeros and retain the reduced dimension, as in SciPy CSR."""
+        integral = self.dtype.kind in "biu"
+        result = np.dtype(dtype if dtype is not None else (np.float64 if integral else self.dtype))
+        values = self.data.astype(np.float64 if integral else result, copy=False)
+        rows, cols = self.shape
+        if axis is None:
+            return (values / (rows * cols)).sum(dtype=result)
+        if axis not in (0, 1, -1, -2):
+            raise ValueError("axis must be 0, 1 or None")
+        axis %= 2
+        # Scale before accumulating, including for float32 TF-IDF profiles.
+        indices = self.indices if axis == 0 else np.repeat(np.arange(rows), np.diff(self.indptr))
+        totals = np.zeros(self.shape[1 - axis], dtype=values.dtype)
+        np.add.at(totals, indices, values * (1.0 / self.shape[axis]))
+        return np.expand_dims(totals.astype(result, copy=False), axis).view(np.matrix)
 
     def __getitem__(self, key) -> csr_matrix:
         if isinstance(key, slice):
@@ -182,9 +199,10 @@ class csr_matrix:
             k2, n = other.shape
             if k != k2:
                 raise ValueError(f"Dimension mismatch: {self.shape} @ {other.shape}")
+            dtype = np.result_type(self.dtype, other.dtype)
             if self.nnz == 0 or other.nnz == 0 or m == 0 or n == 0:
-                return _as_dense_wrapper(np.zeros((m, n), dtype=np.float32))
-            if _fast_kmer is not None and hasattr(_fast_kmer, "csr_spmm_dense"):
+                return _as_dense_wrapper(np.zeros((m, n), dtype=dtype))
+            if dtype == np.float32 and hasattr(_fast_kmer, "csr_spmm_dense"):
                 ad = np.ascontiguousarray(self.data, dtype=np.float32)
                 bd = np.ascontiguousarray(other.data, dtype=np.float32)
                 out = np.empty((m, n), dtype=np.float32)
@@ -194,7 +212,13 @@ class csr_matrix:
                     m, n, out,
                 )
                 return _as_dense_wrapper(out)
-            return _as_dense_wrapper(self.toarray().astype(np.float32) @ other.toarray().astype(np.float32))
+            out = np.zeros((m, n), dtype=dtype)
+            for row in range(m):
+                for p in range(self.indptr[row], self.indptr[row + 1]):
+                    col = self.indices[p]
+                    span = slice(other.indptr[col], other.indptr[col + 1])
+                    np.add.at(out[row], other.indices[span], self.data[p] * other.data[span])
+            return _as_dense_wrapper(out)
 
         vec = np.asarray(other)
         if vec.ndim == 1:
@@ -221,10 +245,11 @@ def uniform_filter1d(arr, size: int, mode: str = "constant", cval: float = 0.0) 
     left = size // 2
     right = size - 1 - left
     padded = np.pad(x, (left, right), mode="constant", constant_values=float(cval))
-    csum = np.empty(len(padded) + 1, dtype=np.float64)
-    csum[0] = 0.0
-    np.cumsum(padded, out=csum[1:])
-    return (csum[size:] - csum[:-size]) / size
+    # Match ndimage's running sum, including the order of rounding at each shift.
+    changes = np.empty_like(x)
+    changes[0] = np.add.accumulate(padded[:size])[-1]
+    changes[1:] = padded[size:] - padded[:-size]
+    return np.cumsum(changes) / size
 
 
 def rankdata(a) -> np.ndarray:
@@ -256,7 +281,13 @@ def pdist(X, metric: str = "cityblock") -> np.ndarray:
     pos = 0
     for i in range(m - 1):
         step = m - 1 - i
-        out[pos:pos + step] = np.abs(arr[i + 1:] - arr[i]).sum(axis=1)
+        # cityblock adds the coordinates in order, not by pairwise reduction.
+        delta = np.abs(arr[i + 1:] - arr[i])
+        if delta.shape[1]:
+            np.add.accumulate(delta, axis=1, out=delta)
+            out[pos:pos + step] = delta[:, -1]
+        else:
+            out[pos:pos + step] = 0
         pos += step
     return out
 
@@ -353,7 +384,7 @@ def fcluster(Z, t: float, criterion: str = "distance") -> np.ndarray:
             parent[find(int(c1))] = node_id
             parent[find(int(c2))] = node_id
 
-    # Assign 1..k labels in pre-order traversal of the full tree (matches SciPy)
+    # SciPy visits internal children before assigning singleton labels.
     children = {n + step: (int(Z_arr[step, 0]), int(Z_arr[step, 1])) for step in range(n - 1)}
     root = 2 * n - 2
     leaf_order = []
@@ -364,6 +395,8 @@ def fcluster(Z, t: float, criterion: str = "distance") -> np.ndarray:
             leaf_order.append(u)
         else:
             left, right = children[u]
+            if left < n <= right:
+                left, right = right, left
             stack.append(right)
             stack.append(left)
 
@@ -482,6 +515,7 @@ def dendrogram(
 def wilcoxon(x) -> SimpleNamespace:
     """Two-sided Wilcoxon signed-rank test matching scipy.stats.wilcoxon(x)."""
     d = np.asarray(x, dtype=np.float64)
+    has_zeros = np.any(d == 0)
     d = d[d != 0.0]
     n = d.size
     if n == 0:
@@ -492,16 +526,14 @@ def wilcoxon(x) -> SimpleNamespace:
     w_minus = float(ranks[d < 0].sum())
     stat = min(w_plus, w_minus)
 
-    # Exact distribution when n <= 22 and no tied ranks
-    has_ties = len(np.unique(ranks)) < n
-    if n <= 22 and not has_ties:
-        int_ranks = np.rint(ranks).astype(np.int64)
-        total_r = int(int_ranks.sum())
+    # SciPy 1.11 auto uses the rank-sum distribution up to 50 nonzero pairs.
+    if n <= 50 and not has_zeros:
+        total_r = n * (n + 1) // 2
         dp = np.zeros(total_r + 1, dtype=np.int64)
         dp[0] = 1
-        for r in int_ranks:
+        for r in range(1, n + 1):
             dp[r:] += dp[:-r]
-        k = int(round(stat))
+        k = min(int(w_plus), total_r - int(w_plus))
         tail = int(dp[:k + 1].sum())
         p = min(1.0, 2.0 * tail / float(1 << n))
         return SimpleNamespace(statistic=stat, pvalue=p)
@@ -512,8 +544,8 @@ def wilcoxon(x) -> SimpleNamespace:
     var = n * (n + 1.0) * (2.0 * n + 1.0) / 24.0 - tie_term
     if var <= 0.0:
         return SimpleNamespace(statistic=stat, pvalue=1.0)
-    z = (abs(w_plus - mean) - 0.5) / math.sqrt(var)
-    p = math.erfc(max(0.0, z) / math.sqrt(2.0))
+    z = abs(w_plus - mean) / math.sqrt(var)
+    p = math.erfc(z / math.sqrt(2.0))
     return SimpleNamespace(statistic=stat, pvalue=min(1.0, p))
 
 
@@ -578,7 +610,7 @@ def emd_standalone(a, b, M, numItermax: int = 100000, log: bool = False, numThre
         a_arr = np.ones(M_arr.shape[0], dtype=np.float64) / M_arr.shape[0]
     if b_arr.size == 0:
         b_arr = np.ones(M_arr.shape[1], dtype=np.float64) / M_arr.shape[1]
-    b_arr = b_arr * (a_arr.sum() / b_arr.sum())
+    b_arr = b_arr * a_arr.sum() / b_arr.sum()
 
     asel = a_arr != 0
     bsel = b_arr != 0

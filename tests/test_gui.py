@@ -205,6 +205,8 @@ def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
         ("ChrC", b"TGCA" * 5000),
     ], col_like)
 
+    notes = shared_out / "plot" / "notes.txt"
+    notes.write_text("keep this")
     # Run #2: Re-use the EXACT SAME shared_out (Run_01)!
     state.start_job({
         "mode": "single",
@@ -220,6 +222,12 @@ def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
     assert st2["overall_pct"] == 100
     # ChrM and ChrC must be excluded, leaving only Chr1 and Chr2!
     p2 = st2["payload"]
+    assert notes.read_text() == "keep this"
+    portraits = p2["cli_figures"]["locus_portrait"]
+    assert [p["label"] for p in portraits] == ["Chr1", "Chr2"]
+    for item in portraits:
+        assert item["stem"] == f"locus_portraits/portrait_Col-CEN_v1.2_{item['label']}"
+        assert item["formats"] == ["png", "pdf", "svg"]
     assert p2["n_cores"] == 2
     assert p2["n_samples"] == 1
     assert [d["chrom"] for d in p2["dual_scan_list"]] == ["Chr1", "Chr2"]
@@ -309,3 +317,72 @@ def test_gui_figure_file_endpoint_when_permitted(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_gui_checks_inputs_before_output_and_reserves_new_defaults(tmp_path):
+    state = _GuiState(tmp_path)
+    old = tmp_path / "Run_01"
+    old.mkdir()
+    marker = old / "run_manifest.json"
+    marker.write_text("previous run")
+    for config in ({"threads": "bad"}, {"mode": "other"}, {"fasta": "missing.fa"}, {"mode": "cross"}):
+        with pytest.raises((ValueError, FileNotFoundError)):
+            state.start_job(dict(config, outdir=str(old)))
+        assert not state.running
+
+    bad = tmp_path / "bad.fa"
+    bad.write_text("not FASTA")
+    inside = old / "input.fa"
+    inside.write_text(">chr1\nACGT")
+    for path, out in [(bad, old), (bad, tmp_path / "new"), (inside, old)]:
+        state.start_job({"fasta": str(path), "outdir": str(out)})
+        deadline = time.monotonic() + 5
+        while state.running and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert not state.running and state.error
+        assert marker.read_text() == "previous run"
+        assert inside.exists() and not (tmp_path / "new").exists()
+
+    with pytest.raises(ValueError, match="Unsafe"):
+        state._prepare_output(Path.home(), [inside])
+    (old / "plot").symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="Unsafe"):
+        state._prepare_output(old, [bad])
+    assert marker.exists()
+    assert state._prepare_output(None, [inside]) == tmp_path / "Run_02"
+    assert state._prepare_output(None, [inside]) == tmp_path / "Run_03"
+    state.mode = "cross"
+    assert state._prepare_output(None, [inside]) == tmp_path / "Pangenome_01"
+
+
+def test_gui_local_post_and_dotted_locus_exports(tmp_path, monkeypatch):
+    # Exercise the actual HTTP request parser even when sandboxed without a loopback listener.
+    from io import BytesIO
+    from types import SimpleNamespace
+    from centatom.gui import server as gui
+
+    monkeypatch.setattr(gui, "ThreadingHTTPServer", lambda addr, handler: SimpleNamespace(
+        server_port=8765, RequestHandlerClass=handler))
+    server = gui.create_server(workdir=tmp_path)
+    server.gui_state.outdir = tmp_path
+
+    def post(url, host, origin, body):
+        data = json.dumps(body).encode()
+        headers = (f"POST {url} HTTP/1.0\r\nHost: {host}\r\nOrigin: {origin}\r\n"
+                   f"Content-Length: {len(data)}\r\n\r\n")
+        response = bytearray()
+        conn = SimpleNamespace(makefile=lambda *args: BytesIO(headers.encode() + data), sendall=response.extend)
+        server.RequestHandlerClass(conn, ("127.0.0.1", 9999), server)
+        return bytes(response)
+
+    host = "127.0.0.1:8765"
+    for url in ("/api/run", "/api/export_figure", "/api/open_folder", "/api/dialog"):
+        for source in ("http://example.org", "null", "http://127.0.0.1:9999"):
+            assert b"403 Forbidden" in post(url, host, source, {})
+        assert b"403 Forbidden" in post(url, "example.org", "http://example.org", {})
+    for chrom in ("Chr1", "Chr2.1"):
+        response = post("/api/export_figure", host, "http://" + host,
+                        dict(plot_id="dual_scan", format="svg", locus=f"acc.v1/{chrom}", svg_markup="<svg/>"))
+        name = f"CentAtom_dual_scan_acc.v1_{chrom}_Arial.svg"
+        assert name.encode() in response
+        assert (tmp_path / "studio_exports" / name).is_file()

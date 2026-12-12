@@ -47,6 +47,7 @@ def _fasta_records(path, *, selected=None, lengths_only=False):
             elif name is None:
                 raise ValueError(f"{path}: sequence before the first FASTA header")
             else:
+                line = b"".join(line.split())
                 length += len(line)
                 if not lengths_only and (selected is None or name in selected):
                     sequence.extend(line.upper())

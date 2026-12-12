@@ -1,6 +1,5 @@
 """Detect an enriched centromeric repeat platform and polish its two edges."""
 
-import gzip
 from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 from dataclasses import replace
@@ -17,7 +16,7 @@ except ImportError:
     from ._numerics import rankdata, uniform_filter1d
 
 from .fast_kmer import canonical_kmers, tfidf_matrix
-from .io_utils import load_sequences, read_bed, write_tsv
+from .io_utils import load_sequences, open_text, read_bed, write_tsv
 from .library import _lag_agreement, _lag_histogram
 
 # These shared defaults apply identically to all organisms. See the DEV calibration.
@@ -801,10 +800,10 @@ def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, thre
     profile_metrics = ["score", "smoothed_score", "threshold", "row_mean", "top_mean", "local_mean",
                        "redundancy", "segment_mean", "contrast_score", "rank_score", "redundancy_score", "active_score"]
     locator_metrics = ("score", "redundancy", "local_similarity", "distant_similarity", "eligible")
-    with ((outdir / "refined_centromeres.bed").open("w") as bed,
-          (outdir / "coarse_candidates.bed").open("w") as candidates,
-          gzip.open(outdir / "window_profiles.tsv.gz", "wt") as profiles,
-          gzip.open(outdir / "coarse_window_profiles.tsv.gz", "wt") as coarse_profiles):
+    with (open_text(outdir / "refined_centromeres.bed", "wt") as bed,
+          open_text(outdir / "coarse_candidates.bed", "wt") as candidates,
+          open_text(outdir / "window_profiles.tsv.gz", "wt") as profiles,
+          open_text(outdir / "coarse_window_profiles.tsv.gz", "wt") as coarse_profiles):
         profiles.write("\t".join(["sample", "chrom", "start0", "end0", *profile_metrics]) + "\n")
         coarse_profiles.write("\t".join(["sample", "chrom", "start0", "end0", *locator_metrics]) + "\n")
         settings = dict(window_bp=window_bp, smooth_bp=smooth_bp, threshold_frac=threshold_frac,

@@ -93,9 +93,9 @@ A self-contained 3-accession chromosome panel (520 KB total, containing a short-
   ```bash
   bash examples/quickstart/run_quickstart.sh
   ```
-- **Windows `CMD` (using Portable `centatom-cli.exe` or `centatom` CLI)**:
+- **Windows CMD with the portable CLI**. The ZIP contains `centatom-cli.exe` beside `CentAtom.exe`. The GUI demo is embedded in the engine. For the CLI, copy the [Quickstart folder](examples/quickstart/) from the matching source archive to `examples\quickstart` beside the executables, including its `data` subfolder. Open CMD in the folder containing `centatom-cli.exe` and run
   ```cmd
-  centatom-cli.exe run --manifest examples\quickstart\panel.tsv --outdir examples\quickstart\output --window-bp 20000 --refine-mode auto --annotate-lib examples\quickstart\known_repeats.fa --reference-samples accA --truth-bed examples\quickstart\truth_centromeres.bed --threads 2
+  .\centatom-cli.exe run --manifest examples\quickstart\panel.tsv --outdir examples\quickstart\output --window-bp 20000 --refine-mode auto --annotate-lib examples\quickstart\known_repeats.fa --reference-samples accA --truth-bed examples\quickstart\truth_centromeres.bed --threads 2
   ```
 - **Interactive Desktop Studio (Windows / macOS / Linux)**:
   ```bash

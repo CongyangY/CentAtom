@@ -120,7 +120,7 @@ def _save_pub(fig, out_stem: Path) -> None:
     out_stem.parent.mkdir(parents=True, exist_ok=True)
     for ext in _OUTPUT_FORMATS:
         fig.savefig(
-            out_stem.with_suffix(f".{ext}"),
+            out_stem.parent / f"{out_stem.name}.{ext}",
             dpi=300 if ext == "png" else None,
             bbox_inches="tight",
             pad_inches=0.06,
@@ -513,6 +513,14 @@ def render_monomer_periodicity_if_present(
 # ==============================================================================
 # 3. Manuscript Fig. 1D-G / Fig. S14: Single-Locus 4-Track Structural Portraits
 # ==============================================================================
+def _set_lag_ticks(ax, length_mb):
+    # A 45-degree rotation maps genomic separation to half its value on the y axis.
+    lags = plt.MaxNLocator(nbins=3, steps=[1, 2, 2.5, 3, 4, 5, 6, 8, 10]).tick_values(0, length_mb)
+    lags = lags[lags <= length_mb * 1.04]
+    ax.set_yticks(lags / 2, [f"{lag:g}" for lag in lags])
+    ax.set_ylabel("Lag (Mb)")
+
+
 def render_locus_portraits_if_sequences_present(
     cores: dict,
     core_extents: dict,
@@ -666,8 +674,7 @@ def render_locus_portraits_if_sequences_present(
                 ax_tri.plot([bx, bx], [0.0, tick_h], color="#0F172A", lw=0.75, ls="--")
             ax_tri.set_xlim(w0_mb, w1_mb)
             ax_tri.set_ylim(0.0, 0.5 * L_mb * 1.04)
-            ax_tri.yaxis.set_major_locator(plt.MaxNLocator(nbins=3))
-            ax_tri.set_ylabel("Lag (Mb)")
+            _set_lag_ticks(ax_tri, L_mb)
             ax_tri.set_xticks([])
             for sp in ("top", "right", "bottom"):
                 ax_tri.spines[sp].set_visible(False)

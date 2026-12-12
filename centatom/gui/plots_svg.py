@@ -1090,7 +1090,8 @@ def _collect_cli_figures(plot_dir: Path, summary_rows: list[dict], multi_sample:
         return result
 
     def existing_formats(stem_path: Path) -> list[str]:
-        return [ext for ext in ("png", "pdf", "svg") if stem_path.with_suffix(f".{ext}").is_file()]
+        return [ext for ext in ("png", "pdf", "svg")
+                if (stem_path.parent / f"{stem_path.name}.{ext}").is_file()]
 
     # 1. locus_portraits/portrait_<sample>_<chrom>.png
     portraits_dir = plot_dir / "locus_portraits"

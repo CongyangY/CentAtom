@@ -318,6 +318,13 @@ def _mantel_panels(compare_dir, chromosomes):
     return {k: v for k, v in points.items() if selected[k[0]] == k[2]}, stats
 
 
+def _mantel_number(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return np.nan
+
+
 def _distance_figure(compare_dir, output, chromosomes):
     with np.load(compare_dir / "distance_matrices.npz", allow_pickle=False) as archive:
         matrix = archive["div_hist_abs_l1"]
@@ -401,13 +408,13 @@ def _distance_figure(compare_dir, output, chromosomes):
                 ax.xaxis.set_major_locator(MaxNLocator(nbins=4))
                 ax.ticklabel_format(axis="x", style="sci", scilimits=(-3, 3), useMathText=True)
                 row = stats[key]
-                statistics = [float(row.get(field, "nan"))
+                statistics = [_mantel_number(row.get(field))
                               for field in ("mantel_r", "spearman_rho", "mantel_p")]
                 r, rho, p_value = [f"{value:{form}}" if np.isfinite(value) else "NA"
                                    for value, form in zip(statistics, (".2f", ".2f", ".3g"))]
                 low, high = ax.get_ylim()
                 ax.set_ylim(low, high + 0.24 * (high - low))
-                ax.text(0.03, 0.97, f"Mantel r = {r}   Spearman ρ = {rho}\nPermutation p = {p_value}",
+                ax.text(0.03, 0.97, f"Mantel r = {r}   Spearman ρ = {rho}\nPermutation p = {p_value}   n = {row.get('n_samples') or 'NA'}",
                         transform=ax.transAxes, va="top", fontsize=7.5,
                         color="#526475")
     _save(fig, output, "fig2_distance_and_tree")

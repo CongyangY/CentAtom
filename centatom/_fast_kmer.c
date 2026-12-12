@@ -97,7 +97,9 @@ static PyObject *csr_spmm_dense(PyObject *self, PyObject *args) {
             int32_t q_start = bp[k];
             int32_t q_end = bp[k + 1];
             for (int32_t q = q_start; q < q_end; q++) {
-                row_out[bi[q]] += aval * bd[q];
+                /* Round the float32 product before accumulation, as in SciPy CSR. */
+                float product = aval * bd[q];
+                row_out[bi[q]] += product;
             }
         }
     }

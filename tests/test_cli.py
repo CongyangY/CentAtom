@@ -99,3 +99,17 @@ def test_threads_accepts_high_core_counts_and_rejects_nonpositive(capsys):
     with pytest.raises(SystemExit):
         parser.parse_args(["--version"])
     assert "CentAtom 1.1.0" in capsys.readouterr().out
+
+
+def test_run_validates_options_before_io_and_removes_stale_success_on_failure(tmp_path):
+    output = tmp_path / "output"
+    args = ["run", "--fasta", str(tmp_path / "missing.fa"), "--outdir", str(output)]
+    for invalid in (["--also-standard"], ["--figure-formats", "jpg"], ["--min-period", "50"],
+                    ["--div-bins", "0"], ["--coarse-locator", "bed"], ["--smooth-bp", "0"]):
+        assert cli.main(args + invalid) == 1
+        assert not output.exists()
+    output.mkdir()
+    manifest = output / "run_manifest.json"
+    manifest.write_text("{}")
+    assert cli.main(args) == 1
+    assert not manifest.exists()

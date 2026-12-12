@@ -1,6 +1,11 @@
 include LICENSE README.md README_zh.md CHANGELOG.md CITATION.cff environment.yml
 include centatom/_fast_kmer.c
 recursive-include centatom/gui *.html *.css *.js
-recursive-include examples/quickstart *
-recursive-include packaging *
+include examples/quickstart/README.md examples/quickstart/generate_quickstart_data.py examples/quickstart/run_quickstart.sh
+include examples/quickstart/known_repeats.fa examples/quickstart/panel.tsv examples/quickstart/truth_centromeres.bed
+include examples/quickstart/data/accA_Chr1.fa.gz examples/quickstart/data/accB_Chr1.fa.gz examples/quickstart/data/accC_Chr1.fa.gz
+prune examples/quickstart/output
+include packaging/windows/*.c packaging/windows/*.py packaging/windows/*.spec packaging/windows/*.ps1
+include packaging/windows/*.txt packaging/windows/*.bat
 recursive-include tests *.py
+global-exclude __pycache__ *.py[cod] *.tmp *~ .DS_Store

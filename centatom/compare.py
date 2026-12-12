@@ -2,11 +2,12 @@
 
 import csv
 from dataclasses import dataclass
-import gzip
 from itertools import combinations
 from pathlib import Path
 
 import numpy as np
+
+from .io_utils import open_text
 
 try:
     from ot.lp import emd
@@ -163,7 +164,7 @@ def _compress(rows):
 
 def _read_atoms(atomize_dir):
     summary_path = atomize_dir / "atomize_summary.tsv"
-    with summary_path.open(newline="") as handle:
+    with open_text(summary_path) as handle:
         summary = list(csv.DictReader(handle, delimiter="\t"))
     cores = [(row["sample"], row["chrom"]) for row in summary]
     if len(set(cores)) != len(cores) or not cores:
@@ -174,7 +175,7 @@ def _read_atoms(atomize_dir):
         path = atoms_dir / f"{sample}_{chrom}.atoms.tsv.gz"
         if not path.is_file():
             raise ValueError(f"Missing atom file for {(sample, chrom)}: {path}")
-        with gzip.open(path, "rt", newline="") as handle:
+        with open_text(path) as handle:
             for row in csv.DictReader(handle, delimiter="\t"):
                 key = row["sample"], row["chrom"]
                 if key not in by_core:
@@ -214,7 +215,7 @@ def _weighted_edges(atom_rows, n_bins):
 
 
 def _write_table(path, fields, rows):
-    with path.open("w", newline="") as handle:
+    with open_text(path, "wt") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
@@ -497,6 +498,9 @@ def compare_atoms(atomize_dir, outdir, *, reference_samples=None, gene_dist=None
         labels = samples
     else:
         labels = [f"{sample}/{chrom}" for sample, chrom in cores]
+    if gene_dist is None:
+        for name in ("mantel_vs_gene.tsv", "mantel_pairs.tsv"):
+            (outdir / name).unlink(missing_ok=True)
     states = [_compress(rows) for rows in atom_rows]
     edges = _weighted_edges(atom_rows, div_bins)
     hist = _histograms(atom_rows, edges)
@@ -533,8 +537,8 @@ def compare_atoms(atomize_dir, outdir, *, reference_samples=None, gene_dist=None
 
     ordination = []
     for method, matrix in matrices.items():
-        (trees / f"{method}.nwk").write_text(_upgma(matrix, labels) + "\n")
-        (trees / f"{method}.nj.nwk").write_text(_neighbor_joining(matrix, labels) + "\n")
+        (trees / f"{method}.nwk").write_text(_upgma(matrix, labels) + "\n", encoding="utf-8")
+        (trees / f"{method}.nj.nwk").write_text(_neighbor_joining(matrix, labels) + "\n", encoding="utf-8")
         for label, (sample, chrom), point in zip(labels, cores, _pcoa(matrix)):
             ordination.append(dict(
                 core_id=label, sample=sample, chrom=chrom, method=method, pcoa1=point[0], pcoa2=point[1],

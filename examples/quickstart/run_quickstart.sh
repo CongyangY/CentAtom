@@ -2,9 +2,29 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OUT_DIR="${1:-$SCRIPT_DIR/output}"
+OUT_DIR=""
+force=false
+for arg in "$@"; do
+  if [[ "$arg" == --force ]]; then
+    force=true
+  elif [[ -z "$OUT_DIR" && -n "$arg" && "$arg" != -* ]]; then
+    OUT_DIR="$arg"
+  else
+    echo "Usage: $0 [--force] [output-directory]" >&2
+    exit 2
+  fi
+done
 
-rm -rf "$OUT_DIR"
+if [[ -z "$OUT_DIR" ]]; then
+  OUT_DIR="$SCRIPT_DIR/output"
+  rm -rf -- "$OUT_DIR"
+elif [[ -d "$OUT_DIR" && "$force" == false ]]; then
+  contents=$(ls -A -- "$OUT_DIR")
+  if [[ -n "$contents" ]]; then
+    echo "Refusing to overwrite nonempty directory: $OUT_DIR (use --force to reuse it)" >&2
+    exit 1
+  fi
+fi
 
 echo "[1/2] Running end-to-end CentAtom pipeline on 3-accession Quickstart panel..."
 python -m centatom run \

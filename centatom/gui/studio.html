@@ -690,6 +690,7 @@
     let mode = "single";
     let globalPalette = "nar";
     let perPlotPalette = {};
+    const lastOutput = {};
     let selectedLocusIdx = {
       dual_scan: 0,
       locus_portrait: 0,
@@ -744,8 +745,8 @@
             mm2Txt.setAttribute("data-i18n", "mm2Missing");
           }
 
-          if (info.default_outdir) document.getElementById("out-dir-single").value = info.default_outdir;
-          if (info.default_cross_outdir) document.getElementById("out-dir-cross").value = info.default_cross_outdir;
+          if (info.default_outdir) document.getElementById("out-dir-single").placeholder = info.default_outdir;
+          if (info.default_cross_outdir) document.getElementById("out-dir-cross").placeholder = info.default_cross_outdir;
           if (info.demo_single_fasta) document.getElementById("single-fasta").value = info.demo_single_fasta;
           if (info.demo_cross_fastas && info.demo_cross_fastas.length) {
             crossGenomes = info.demo_cross_fastas.map((f, i) => ({ ...f, ref: i === 0 }));
@@ -804,22 +805,6 @@
       }
     }
 
-    function autoUpdateSingleOutdir(fastaPath) {
-      if (!fastaPath) return;
-      const outEl = document.getElementById("out-dir-single");
-      const curOut = outEl.value.trim();
-      if (!curOut) return;
-      const sep = curOut.includes("\\") ? "\\" : "/";
-      const fname = fastaPath.split(/[\\/]/).pop() || "";
-      const stem = fname.replace(/\.(fa|fasta|fna|fas)(\.gz)?$/i, "").replace(/[^A-Za-z0-9._-]+/g, "_");
-      if (!stem) return;
-      const parts = curOut.replace(/[\\/]+$/, "").split(/[\\/]/);
-      if (parts.length >= 2) {
-        parts[parts.length - 1] = stem;
-        outEl.value = parts.join(sep);
-      }
-    }
-
     async function pickSingleFile() {
       const cur = document.getElementById("single-fasta").value.trim();
       const data = await callDialog("single_file", cur);
@@ -827,7 +812,6 @@
       if (data && !data.unreachable && !data.error) {
         if (data.files && data.files.length) {
           document.getElementById("single-fasta").value = data.files[0].path;
-          autoUpdateSingleOutdir(data.files[0].path);
           showBannerMsg(I18N[lang].msgImportedN.replace("{n}", 1));
         }
         return;
@@ -847,7 +831,6 @@
       if (data && !data.unreachable && !data.error) {
         if (data.files && data.files.length) {
           document.getElementById("single-fasta").value = data.files[0].path;
-          autoUpdateSingleOutdir(data.files[0].path);
           showBannerMsg(I18N[lang].msgImportedN.replace("{n}", 1));
         }
         return;
@@ -939,6 +922,10 @@
       renderCrossList();
     }
 
+    function escapeHtml(value) {
+      return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
     function renderCrossList() {
       const box = document.getElementById("cross-list");
       if (!crossGenomes.length) {
@@ -949,8 +936,8 @@
         <div class="cohort-row">
           <div class="row" style="overflow:hidden;flex:1;flex-wrap:nowrap;">
             <button type="button" onclick="setCrossRef(${i})" style="border:none;background:transparent;cursor:pointer;font-size:15px;color:${g.ref ? '#f59e0b' : '#94a3b8'};">★</button>
-            <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${g.path}</span>
-            ${g.size ? `<span class="muted mono">(${g.size})</span>` : ""}
+            <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(g.path)}</span>
+            ${g.size ? `<span class="muted mono">(${escapeHtml(g.size)})</span>` : ""}
           </div>
           <button type="button" onclick="removeCrossGenome(${i})" style="border:none;background:transparent;cursor:pointer;color:var(--muted);">✕</button>
         </div>
@@ -1065,6 +1052,7 @@
         missedPings = 0;
 
         lastRunId = st.run_id || 0;
+        if (st.outdir) lastOutput[st.mode] = st.outdir;
         lastCpuPct = Number(st.cpu_pct) || 0;
         const mins = String(Math.floor(st.elapsed_sec / 60)).padStart(2, "0");
         const secs = (st.elapsed_sec % 60).toFixed(1).padStart(4, "0");
@@ -1099,6 +1087,8 @@
             errEl.classList.remove("hidden");
           } else if (st.run_id > 0 && st.overall_pct === 100 && lastCompletedRunId !== st.run_id) {
             lastCompletedRunId = st.run_id;
+            document.getElementById("out-dir-" + st.mode).placeholder =
+              lang === "en" ? "Automatic (next unused folder)" : "自动选择下一个未使用的编号目录";
             const okEl = document.getElementById("ok-banner");
             okEl.textContent = I18N[lang].msgRunDoneFmt
               .replace("{sec}", st.elapsed_sec.toFixed(1))
@@ -1158,7 +1148,7 @@
       await fetch("/api/open_folder", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ folder: dir })
+        body: JSON.stringify({ folder: dir.trim() || lastOutput[mode] })
       });
     }
 
@@ -1250,7 +1240,7 @@
       }
       document.getElementById("sum-tbody").innerHTML = rows.map(r => `
         <tr>
-          <td style="font-weight:700;">${r.label}</td>
+          <td style="font-weight:700;">${escapeHtml(r.label)}</td>
           <td style="text-align:right;">${r.chrom_length_mb} Mb</td>
           <td style="text-align:right;color:var(--primary);">${r.span_mb}</td>
           <td style="text-align:right;">${r.core_size_mb} Mb</td>
@@ -1306,7 +1296,7 @@
         if (locusOpts.length > 1) {
           const curIdx = Math.min(selectedLocusIdx[fig.id] || 0, locusOpts.length - 1);
           const optsHtml = locusOpts.map((lbl, idx) =>
-            `<option value="${idx}" ${idx === curIdx ? "selected" : ""}>${lbl}</option>`
+            `<option value="${idx}" ${idx === curIdx ? "selected" : ""}>${escapeHtml(lbl)}</option>`
           ).join("");
           locusSelectHtml = `<select onchange="setPlotLocusIdx('${fig.id}', this.value)" class="btn" style="padding:5px 8px;font-weight:700;color:var(--primary);border-color:#93c5fd;background:#eff6ff;">${optsHtml}</select>`;
         }
@@ -1326,7 +1316,7 @@
             const escTitle = String(title).replace(/"/g, "&quot;");
             bodyHtml = `
               <div class="svg-frame">
-                <img id="img-${fig.id}" data-stem="${entry.stem}" src="/api/figure_file?path=${encodeURIComponent(entry.stem)}&fmt=png&v=${lastRunId}" style="width:100%;height:auto;display:block;background:#ffffff;" alt="${escTitle}" />
+                <img id="img-${fig.id}" data-stem="${escapeHtml(entry.stem)}" src="/api/figure_file?path=${encodeURIComponent(entry.stem)}&fmt=png&v=${lastRunId}" style="width:100%;height:auto;display:block;background:#ffffff;" alt="${escTitle}" />
               </div>
               <div class="muted" style="font-size:11px;padding-top:2px;">${I18N[lang].cliRenderedNote}</div>
             `;
@@ -1419,7 +1409,7 @@
 
     function txt(key, fallback) {
       const raw = customTexts[key] !== undefined ? customTexts[key] : fallback;
-      return String(raw).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return escapeHtml(raw);
     }
 
     function autoFitSvgBoxes(svg) {
@@ -1762,7 +1752,7 @@
           const y = 64 + idx * gapB;
           const w = (Math.min(100, sb.young_pct) / 100) * WB;
           const isSel = dh.chrom === sb.chrom;
-          barsB += `<text x="${XB0 - 6}" y="${(y + bhB * 0.78).toFixed(1)}" text-anchor="end" font-family="Arial" font-size="8.8" font-weight="${isSel ? 'bold' : 'normal'}" fill="${isSel ? '#0f172a' : '#334155'}">${sb.chrom}</text>`;
+          barsB += `<text x="${XB0 - 6}" y="${(y + bhB * 0.78).toFixed(1)}" text-anchor="end" font-family="Arial" font-size="8.8" font-weight="${isSel ? 'bold' : 'normal'}" fill="${isSel ? '#0f172a' : '#334155'}">${escapeHtml(sb.chrom)}</text>`;
           barsB += `<rect x="${XB0}" y="${y}" width="${w.toFixed(1)}" height="${bhB}" fill="${isSel ? pal.rep : '#147b82'}" opacity="0.88"/>`;
           barsB += `<text x="${(XB0 + w + 3.5).toFixed(1)}" y="${(y + bhB * 0.78).toFixed(1)}" font-family="Arial" font-size="8.2" fill="#334155">${sb.young_pct}%</text>`;
           barsB += `<text x="${XB0 + WB + 32}" y="${(y + bhB * 0.78).toFixed(1)}" font-family="Arial" font-size="8.2" fill="#475569">${sb.median_djc.toFixed(3)}  ${sb.dom_cluster}</text>`;
@@ -1770,7 +1760,7 @@
 
         const statNote = `${dh.young_pct ?? 0}% ≤0.03  •  median dJC ${(dh.median_djc ?? 0).toFixed(3)}`;
         m = `
-          <text x="16" y="46" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">A. Divergence spectrum${subLbl}</text>
+          <text x="16" y="46" font-family="Arial" font-size="11" font-weight="bold" fill="#0f172a">A. Divergence spectrum${escapeHtml(subLbl)}</text>
           <rect x="${XA0}" y="${YA0}" width="${(6 * bw).toFixed(1)}" height="${HA}" fill="#e6f2ee"/>
           ${gridA}
           ${barsA}
@@ -2153,6 +2143,20 @@
     }
 
     // ================= BACKEND MULTI-FORMAT VECTOR & RASTER EXPORT =================
+    function exportLocus(plotId) {
+      const lists = {
+        dual_scan: liveData.dual_scan_list, barcodes: liveData.barcode_detail_list,
+        div_hist: liveData.div_hist_list, onion_2d: liveData.onion_2d_list,
+        turnover_mantel: liveData.turnover_groups
+      };
+      const list = lists[plotId] || [];
+      let index = selectedLocusIdx[plotId] || 0;
+      if (plotId === "barcodes" && list.length > 1) index -= 1;
+      const item = list[Math.min(index, list.length - 1)];
+      if (!item || item.chrom === "ALL") return "ALL";
+      return (item.key || item.label || item.chrom).replace(/[^A-Za-z0-9_.-]+/g, "_");
+    }
+
     async function exportFigure(plotId, fmt) {
       const svgEl = document.getElementById("svg-" + plotId);
       if (!svgEl || svgEl.getAttribute("data-empty") === "1") {
@@ -2167,13 +2171,14 @@
       clone.setAttribute("width", "1400");
       clone.setAttribute("height", String(Math.round((1400 * vbH) / vbW)));
       const svgMarkup = '<?xml version="1.0" encoding="UTF-8"?>\n' + clone.outerHTML;
-      const filename = `CentAtom_${plotId}_Arial.${fmt}`;
+      const locus = exportLocus(plotId);
+      const filename = `CentAtom_${plotId}_${locus}_Arial.${fmt}`;
 
       try {
         const res = await fetch("/api/export_figure", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ plot_id: plotId, format: fmt, svg_markup: svgMarkup })
+          body: JSON.stringify({ plot_id: plotId, locus, format: fmt, svg_markup: svgMarkup })
         });
         if (!res.ok) {
           let errMsg = `HTTP ${res.status}`;

@@ -188,18 +188,48 @@ def _plot(args, atomize_dir, compare_dir, outdir, refine_dir):
     )
 
 
+def _validate_run_options(args):
+    from .plot import _normalize_formats
+
+    if args.also_standard and args.sensitivity != "sensitive":
+        raise ValueError("--also-standard requires --sensitivity sensitive")
+    if args.manifest and args.regions_bed:
+        raise ValueError("--regions-bed requires --fasta; use start0/end0 in a manifest")
+    if args.no_refine and (args.coarse_bed or args.coarse_locator in {"native", "bed"}):
+        raise ValueError("A coarse locator requires refinement; remove --no-refine")
+    if (args.coarse_locator == "bed" and not args.coarse_bed) or (
+        args.coarse_bed and args.coarse_locator not in {"auto", "bed"}
+    ):
+        raise ValueError("Supply --coarse-bed with the auto or bed locator")
+    for key in ("window_bp", "smooth_bp", "coarse_trigger_bp", "top_candidates", "min_core_bp",
+                "min_atom_bp", "div_bins"):
+        value = getattr(args, key)
+        if value is not None and value < 1:
+            raise ValueError(f"--{key.replace('_', '-')} must be positive")
+    for key in ("coarse_flank_bp", "fine_window_bp", "telomere_guard_bp"):
+        value = getattr(args, key)
+        if value is not None and value < 0:
+            raise ValueError(f"--{key.replace('_', '-')} must be nonnegative")
+    if not 0 < args.threshold_frac <= 1:
+        raise ValueError("--threshold-frac must be in (0, 1]")
+    if args.chunk_bp < 15 or not 80 <= args.min_period <= args.max_period <= 2000:
+        raise ValueError("Require --chunk-bp >= 15 and 80 <= min-period <= max-period <= 2000")
+    if args.annotation_table and not args.annotate_lib:
+        raise ValueError("--annotation-table requires --annotate-lib")
+    _normalize_formats(args.figure_formats)
+
+
 def _run_pipeline(args):
     from .io_utils import write_tsv
 
     started = perf_counter()
+    _validate_run_options(args)
     times = {}
     out = args.outdir
-    out.mkdir(parents=True, exist_ok=True)
+    manifest = out / "run_manifest.json"
+    manifest.unlink(missing_ok=True)
     sources = _input_sources(args)
-    if args.also_standard and args.sensitivity != "sensitive":
-        raise ValueError("--also-standard requires --sensitivity sensitive")
-    if args.no_refine and (args.coarse_bed or args.coarse_locator in {"native", "bed"}):
-        raise ValueError("A coarse locator requires refinement; remove --no-refine")
+    out.mkdir(parents=True, exist_ok=True)
 
     def stage(label, function, *values):
         start = perf_counter()
@@ -232,11 +262,11 @@ def _run_pipeline(args):
     stage(f"atomize_{args.sensitivity}", _atomize, args, sources, fasta, meta, atomdir, args.sensitivity)
     stage("compare", _compare, args, atomdir, out / "compare")
     stage("plot", _plot, args, atomdir, out / "compare", out / "plot", refine_dir)
-    (out / "run_manifest.json").write_text(json.dumps({
+    manifest.write_text(json.dumps({
         "version": __version__, "parameters": vars(args), "stage_seconds": times,
         "total_seconds": perf_counter() - started,
         "n_cores": len(sources), "library_records": [src.key for src in build_sources],
-    }, indent=2, default=str) + "\n")
+    }, indent=2, default=str) + "\n", encoding="utf-8")
 
 
 def main(argv=None):

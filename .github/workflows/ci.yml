@@ -48,9 +48,28 @@ jobs:
       - name: Run unit tests
         run: python -m pytest -q
 
+      - name: Test portable engine without SciPy
+        run: |
+          python -c "import sys; sys.modules['scipy'] = None; import pytest; sys.exit(pytest.main(['-q', 'tests/test_numerics_parity.py', 'tests/test_compare.py', 'tests/test_gui.py::test_gui_pipeline_runner_and_payload_end_to_end']))"
+
+      - name: Build and check sdist and wheel
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
+        run: |
+          python -m build
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess
+          import tarfile
+
+          expected = set(subprocess.check_output(
+              ["git", "ls-files", "examples/quickstart"], text=True
+          ).splitlines())
+          with tarfile.open(next(Path("dist").glob("*.tar.gz"))) as archive:
+              files = {m.name.split("/", 1)[-1] for m in archive if m.isfile()}
+          examples = {p for p in files if p.startswith("examples/quickstart/")}
+          assert examples == expected, examples ^ expected
+          assert not any("/output/" in p or "__pycache__" in p or p.endswith((".pyc", ".tmp")) for p in files)
+          PY
+
       - name: Run end-to-end Quickstart pipeline
         run: bash examples/quickstart/run_quickstart.sh
-
-      - name: Build sdist and wheel
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
-        run: python -m build

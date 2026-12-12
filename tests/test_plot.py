@@ -246,3 +246,43 @@ def test_plot_formats_and_portrait_flags(tmp_path):
     assert not (cli_svg_out / "fig1_age_landscape.png").exists()
     assert not (cli_svg_out / "fig1_age_landscape.pdf").exists()
     assert not (cli_svg_out / "locus_portraits").exists()
+
+
+def test_lag_ticks_are_genomic_distances():
+    from centatom.plot_manuscript import _set_lag_ticks
+
+    fig, ax = plot_module.plt.subplots()
+    _set_lag_ticks(ax, 18.0)
+    assert ax.get_ylabel() == "Lag (Mb)"
+    values = [float(t.get_text()) for t in ax.get_yticklabels()]
+    np.testing.assert_allclose(values, 2 * ax.get_yticks())
+    assert values[-1] == 18
+    plot_module.plt.close(fig)
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_undefined_mantel_compare_and_plot(tmp_path, count):
+    from centatom.compare import compare_atoms
+
+    atomize = tmp_path / "atomize"
+    compare = tmp_path / "compare"
+    (atomize / "atoms").mkdir(parents=True)
+    names = ["A", "B", "C"][:count]
+    summary = []
+    for name in names:
+        key = dict(sample=name, chrom="Chr1", start0=0, end0=10000)
+        summary.append(dict(key, core_bp=10000, assigned_bp=10000))
+        _tsv(atomize / "atoms", f"{name}_Chr1.atoms.tsv.gz", [
+            dict(key, bp=10000, cluster="C1", channel="REP", div_jc=.01, integrity=1)
+        ])
+    _tsv(atomize, "atomize_summary.tsv", summary)
+    gold = tmp_path / "gold.npz"
+    np.savez(gold, samples=names, distance=1 - np.eye(count))
+    compare_atoms(atomize, compare, gene_dist=gold)
+    output = plot_results(atomize, compare, tmp_path / "plots", formats="svg")
+    svg = (output / "fig2_distance_and_tree.svg").read_text(encoding="utf-8")
+    assert "Mantel r = NA" in svg and "Permutation p = NA" in svg and f"n = {count}" in svg
+    assert np.isnan(plot_module._mantel_number("unavailable"))
+    compare_atoms(atomize, compare)
+    assert not (compare / "mantel_pairs.tsv").exists()
+    assert not (compare / "mantel_vs_gene.tsv").exists()

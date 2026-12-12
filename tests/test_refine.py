@@ -344,3 +344,15 @@ def test_native_candidates_bed_is_nonoverlapping_and_round_trips_primary(tmp_pat
     refine_sources([source], external, coarse_bed=candidates_path, **options)
     summary, = read_tsv(external / "refine_summary.tsv")
     assert (summary["coarse_start0"], summary["coarse_end0"]) == tuple(rows[0][1:3])
+
+
+def test_fasta_whitespace_and_utf8_coordinates(tmp_path):
+    from centatom.io_utils import fasta_sources, load_sequences, open_text
+
+    fasta = tmp_path / "样本.fa.gz"
+    with open_text(fasta, "wt") as handle:
+        handle.write(">染色体1 description\n AC GT\tac\nN  N\n")
+    sources = fasta_sources([fasta])
+    assert sources[0].end0 == 8
+    assert sources[0].key == "样本/染色体1"
+    assert list(load_sequences(sources)) == [(sources[0], b"ACGTACNN")]
