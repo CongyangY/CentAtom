@@ -356,3 +356,50 @@ def test_fasta_whitespace_and_utf8_coordinates(tmp_path):
     assert sources[0].end0 == 8
     assert sources[0].key == "样本/染色体1"
     assert list(load_sequences(sources)) == [(sources[0], b"ACGTACNN")]
+
+
+def test_conflicting_native_branches_keep_primary_and_record_offset(tmp_path):
+    from centatom.io_utils import SequenceSource, load_sequences, read_tsv, write_fasta
+    from centatom.refine import refine_sources
+
+    rng = np.random.default_rng(903)
+
+    def dna(n):
+        return rng.choice(np.frombuffer(b"ACGT", dtype=np.uint8), n).tobytes()
+
+    sat, te = dna(178), dna(45_000)
+    seq = dna(600_000) + (sat * 3000)[:500_000] + dna(2_100_000) + te * 18 + dna(2_200_000)
+    source = SequenceSource("sample", "chr", tmp_path / "input.fa", "chr", 500)
+    write_fasta([("chr", b"N" * 500 + seq)], source.path)
+    cache = {}
+    refined, = refine_sources([source], tmp_path, coarse_locator="native", top_candidates=2,
+                              coarse_flank_bp=280_000, sequence_cache=cache)
+    row, = read_tsv(tmp_path / "refine_summary.tsv")
+    assert (row["selected_mode"], row["branch_conflict"], row["alt_branch"]) == ("satellite", "1", "te")
+    first, second = [line.split("\t") for line in (tmp_path / "coarse_candidates.bed").read_text().splitlines()]
+    assert (first[5:], second[5:]) == (["1", "satellite"], ["2", "te"])
+    assert second[1:3] == [row["alt_start0"], row["alt_end0"]]
+    assert int(first[2]) < int(second[1]) < 3_600_500 < int(second[2])
+    forced = refine_sequence(seq, refine_mode="satellite", coarse_locator="native", coarse_flank_bp=280_000)
+    assert (refined.start0, refined.end0) == (500 + forced["start0"], 500 + forced["end0"])
+    assert len(cache["sample", "chr"][1]) < len(seq)
+    assert list(load_sequences([refined], cache)) == list(load_sequences([refined]))
+
+    # A higher repeat background keeps the TE branch primary. K=1 still
+    # exposes the competing array in the summary without adding a BED row.
+    flank = dna(12_000)
+    seq = flank * 50 + (sat * 3000)[:500_000] + flank * 175 + te * 18 + flank * 185
+    te_call = refine_sequence(seq, coarse_locator="native", top_candidates=1, coarse_flank_bp=280_000)
+    assert te_call["selected_mode"] == "te" and len(te_call["coarse_candidates"]) == 1
+    assert te_call["branch_conflict"] == 1 and te_call["alt_branch"] == "satellite"
+    assert te_call["alt_start0"] < 850_000 < te_call["alt_end0"] < te_call["start0"]
+
+
+def test_flat_qc_respects_monomer_period_range_and_never_discards_a_weak_step():
+    unit = np.random.default_rng(2).choice(np.frombuffer(b"ACGT", dtype=np.uint8), 178).tobytes()
+    array = unit * 200
+    assert refine_sequence(array)["qc_status"] == "edge_truncated"
+    assert refine_sequence(array, min_period=200, max_period=200)["qc_status"] == "no_signal"
+    assert refine_sequence(b"N" * 150_000, coarse_locator="native")["qc_status"] == "no_signal"
+    weak = refine_sequence(array * 8, refine_mode="satellite")
+    assert 0 < weak["step_contrast"] < .01 and weak["qc_status"] != "no_signal"

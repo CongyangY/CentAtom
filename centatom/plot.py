@@ -329,9 +329,12 @@ def _distance_figure(compare_dir, output, chromosomes):
     with np.load(compare_dir / "distance_matrices.npz", allow_pickle=False) as archive:
         matrix = archive["div_hist_abs_l1"]
         labels = archive["core_ids"]
+        selected = ~archive["zero_coverage"] if "zero_coverage" in archive else np.ones(len(labels), dtype=bool)
         if chromosomes:
-            selected = np.flatnonzero(np.isin(archive["core_chromosomes"], list(chromosomes)))
-            matrix, labels = matrix[np.ix_(selected, selected)], labels[selected]
+            selected &= np.isin(archive["core_chromosomes"], list(chromosomes))
+        matrix, labels = matrix[np.ix_(selected, selected)], labels[selected]
+        if not len(labels):
+            return
     scatter, stats = _mantel_panels(compare_dir, chromosomes)
     groups = sorted({key[0] for key in scatter})
     n = len(labels)
@@ -1006,6 +1009,8 @@ def plot_results(
     formats=("png", "pdf"),
     locus_portraits: bool = True,
     portrait_chromosomes=None,
+    threads=1,
+    sequence_cache=None,
 ):
     """Render publication-grade CentAtom figures with mode-aware and data-availability guardrails."""
     from . import plot_manuscript
@@ -1016,6 +1021,8 @@ def plot_results(
         render_repeat_architecture_figure,
     )
 
+    if threads < 1:
+        raise ValueError("Plot requires at least one worker")
     fmt_tuple = _normalize_formats(formats)
     output = Path(outdir)
     output.mkdir(parents=True, exist_ok=True)
@@ -1065,11 +1072,13 @@ def plot_results(
                 p_cores = {k: v for k, v in cores.items() if k[1] in portrait_chrom_set} if portrait_chrom_set else cores
                 p_extents = {k: v for k, v in core_extents.items() if k[1] in portrait_chrom_set} if portrait_chrom_set else core_extents
                 render_locus_portraits_if_sequences_present(
-                    p_cores, p_extents, cluster_labels, atomize_path, refine_dir, truth_intervals, output
+                    p_cores, p_extents, cluster_labels, atomize_path, refine_dir, truth_intervals, output,
+                    threads=threads, sequence_cache=sequence_cache,
                 )
             if multi_sample:
                 render_pangenome_synteny_if_applicable(
-                    cores, core_extents, cluster_labels, atomize_path, compare_dir, refine_dir, output
+                    cores, core_extents, cluster_labels, atomize_path, compare_dir, refine_dir, output,
+                    sequence_cache=sequence_cache,
                 )
     finally:
         _OUTPUT_FORMATS = prev_plot_formats

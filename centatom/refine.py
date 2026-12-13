@@ -15,9 +15,9 @@ try:
 except ImportError:
     from ._numerics import rankdata, uniform_filter1d
 
-from .fast_kmer import canonical_kmers, tfidf_matrix
-from .io_utils import load_sequences, open_text, read_bed, write_tsv
-from .library import _lag_agreement, _lag_histogram
+from .fast_kmer import canonical_kmers, lag_histogram, tfidf_matrix
+from .io_utils import load_sequences, open_text, portrait_keys, portrait_window, read_bed, write_tsv
+from .library import _lag_agreement
 
 # These shared defaults apply identically to all organisms. See the DEV calibration.
 _COARSE_WEIGHTS = (1.0, 1.0, 0.15, 1.0)
@@ -67,7 +67,7 @@ def _monomer_periodicity_check(subseq, min_period=80, max_period=2000):
     short = max(agreement(period) for period in range(1, 51))
     if short > 0.90:
         return False
-    counts = _lag_histogram(codes, max_period)[min_period:]
+    counts = lag_histogram(subseq, 12, min_period, max_period)[min_period:]
     peaks = np.argsort(-counts, kind="stable")[:8]
     monomer = max((agreement(int(p) + min_period) for p in peaks if counts[p]), default=0.0)
     if monomer >= 0.15 and monomer - short >= 0.10:
@@ -77,12 +77,12 @@ def _monomer_periodicity_check(subseq, min_period=80, max_period=2000):
     return None
 
 
-def _screen_satellite_windows(sequence, starts, ends, redundancy, eligible):
+def _screen_satellite_windows(sequence, starts, ends, redundancy, eligible, min_period, max_period):
     """Preserve genuine and unresolved signal. Mask demonstrable short repeats."""
     filtered = redundancy.copy()
     confirmed = np.zeros(len(starts), dtype=bool)
     for i in np.flatnonzero(eligible & (redundancy >= _COMPACT_MIN_MEAN)):
-        status = _monomer_periodicity_check(sequence[starts[i]:ends[i]])
+        status = _monomer_periodicity_check(sequence[starts[i]:ends[i]], min_period, max_period)
         confirmed[i] = status is True
         if status is False:
             filtered[i] = 0.0
@@ -354,7 +354,7 @@ def _segment_levels(signal, lo, hi):
 
 def _refine_candidate(sequence, *, window_bp=50_000, smooth_bp=1_000_000, threshold_frac=0.5,
                     method="changepoint", refine_mode="auto", fine_window_bp=None, min_core_bp=None,
-                    telomere_guard_bp=_TELOMERE_GUARD_BP):
+                    telomere_guard_bp=_TELOMERE_GUARD_BP, min_period=80, max_period=2000):
     """Return candidate-relative [start, end) and profiles on the requested tile grid."""
     if not sequence or window_bp < 1 or smooth_bp < 1 or not 0 < threshold_frac <= 1:
         raise ValueError("Refine requires sequence, positive window and smoothing widths and 0 < fraction <= 1")
@@ -376,10 +376,13 @@ def _refine_candidate(sequence, *, window_bp=50_000, smooth_bp=1_000_000, thresh
     compact_background = float(np.quantile(redundancy[interior], 0.70))
     selected = "te" if refine_mode == "auto" else refine_mode
     sat_score, compact_bp, compact = redundancy, 0, False
+    confirmed = None
     if method == "changepoint" and refine_mode != "te":
         eligible = np.zeros(len(starts), dtype=bool)
         eligible[interior] = True
-        sat_score, confirmed = _screen_satellite_windows(sequence, starts, ends, redundancy, eligible)
+        sat_score, confirmed = _screen_satellite_windows(
+            sequence, starts, ends, redundancy, eligible, min_period, max_period,
+        )
         peak, _, _ = _auto_statistics(sat_score, window_bp, interior, confirmed=confirmed)
         initial = _auto_mode(peak, baseline_redundancy, peak - baseline_redundancy)
         compact_bp = _compact_satellite_support(
@@ -471,7 +474,17 @@ def _refine_candidate(sequence, *, window_bp=50_000, smooth_bp=1_000_000, thresh
         native_lo, native_hi = np.searchsorted(starts + (ends - starts) // 2, (coarse_start, coarse_end))
         fitted = _segment_levels(active, native_lo, native_hi)
 
+    qc = "edge_truncated" if edge else "ok"
+    if step_contrast == 0 and np.ptp(scan_signal) == 0 and not (confirmed is not None and confirmed.any()):
+        # A homogeneous array can have no changepoint yet retain a real period.
+        if not redundancy.any() or not any(
+            _monomer_periodicity_check(sequence[a:a + 50_000], min_period, max_period) is True
+            for a in range(0, length, 50_000)
+        ):
+            qc = "no_signal"
+
     return {
+        "qc_status": qc,
         "start0": start, "end0": end, "coarse_start0": coarse_start, "coarse_end0": coarse_end,
         "peak_start0": int(scan_starts[peak_index]), "peak": peak, "baseline": baseline, "threshold": threshold,
         "snr": snr, "step_contrast": step_contrast, "edge_hit": int(edge), "method": method,
@@ -486,7 +499,7 @@ def _refine_candidate(sequence, *, window_bp=50_000, smooth_bp=1_000_000, thresh
     }
 
 
-def _locator_redundancy(sequence, starts, ends, verify):
+def _locator_redundancy(sequence, starts, ends, verify, min_period, max_period):
     """Measure redundancy on the 20 kb scale used to distinguish tandem arrays."""
     redundancy = np.zeros(len(starts))
     filtered = np.zeros(len(starts))
@@ -508,7 +521,7 @@ def _locator_redundancy(sequence, starts, ends, verify):
                 values.append(value)
                 status = None
                 if verify[i] and value >= _COMPACT_MIN_MEAN and len(observed) >= 0.5 * len(words):
-                    status = _monomer_periodicity_check(probe)
+                    status = _monomer_periodicity_check(probe, min_period, max_period)
                 confirmed[i] |= status is True
                 masked.append(0.0 if status is False else value)
             valid.append(len(observed) / max(1, len(words)))
@@ -535,7 +548,7 @@ def _local_specificity(sequence, starts, ends, eligible, local_bp, distant_bp):
     return local, distant
 
 
-def _native_compact_satellite(sequence, starts, ends, confirmed, guard):
+def _native_compact_satellite(sequence, starts, ends, confirmed, guard, min_period, max_period):
     """Check 20 kb tiles near positive coarse probes, including adjacent coarse tiles."""
     length = len(sequence)
     width = min(20_000, int(ends[0]))
@@ -549,6 +562,7 @@ def _native_compact_satellite(sequence, starts, ends, confirmed, guard):
     scores = np.zeros(len(fine_starts))
     raw, valid, filtered, supported, _ = _locator_redundancy(
         sequence, fine_starts[sampled], fine_ends[sampled], np.ones(sampled.sum(), dtype=bool),
+        min_period, max_period,
     )
     scores[sampled] = filtered
     redundancy = np.full(len(fine_starts), np.nan)
@@ -600,7 +614,26 @@ def _ranked_coarse_candidates(starts, ends, score, eligible, peak_mask, alternat
     return candidates
 
 
-def _native_locator(sequence, refine_mode, top_candidates):
+def _te_profile(sequence, starts, ends, width, eligible):
+    length = len(sequence)
+    local_bp = min(5_000_000, max(4 * width, length // 75))
+    distant_bp = min(30_000_000, max(2 * local_bp, length // 8))
+    local, distant = _local_specificity(sequence, starts, ends, eligible, local_bp, distant_bp)
+    smooth = max(1, round(local_bp / width)) | 1
+    score = _smooth((local - distant) * eligible, smooth) / np.maximum(
+        _smooth(eligible.astype(float), smooth), 1e-12,
+    )
+    return score, local, distant
+
+
+def _strong_te_peak(score, eligible):
+    # Only a positive outlier in local-minus-distant similarity warrants
+    # a diagnostic. This never changes the primary locator or refinement.
+    q1, q3 = np.quantile(score[eligible], [0.25, 0.75])
+    return score > max(0.05, q3 + 1.5 * (q3 - q1))
+
+
+def _native_locator(sequence, refine_mode, top_candidates, min_period, max_period):
     length = len(sequence)
     width = min(_LOCATOR_WINDOW_BP, max(1000, length // 80))
     starts = np.arange(0, length, width)
@@ -608,7 +641,7 @@ def _native_locator(sequence, refine_mode, top_candidates):
     sat_guard = min(500_000, length // 50)
     sat_eligible = (starts >= sat_guard) & (ends <= length - sat_guard)
     red, valid, filtered, confirmed, short_dominated = _locator_redundancy(
-        sequence, starts, ends, sat_eligible & (refine_mode != "te"),
+        sequence, starts, ends, sat_eligible & (refine_mode != "te"), min_period, max_period,
     )
     sat_eligible &= valid >= 0.50
     confirmed &= sat_eligible
@@ -617,6 +650,9 @@ def _native_locator(sequence, refine_mode, top_candidates):
     # whole inputs the plateau must also occupy at least 0.5% of the record.
     support_bp = max(min(_AUTO_PLATEAU_BP, length // 10), length // 200)
     plateau_width = max(1, (support_bp + width - 1) // width)
+    guard = min(5_000_000, length // 40)
+    te_eligible = (starts >= guard) & (ends <= length - guard) & (valid >= 0.50) & ~short_dominated
+    coarse = starts, ends, width, te_eligible & ~confirmed
     use_sat = False
     sat_peak_eligible = sat_eligible
     if confirmed.any() and len(interior) >= plateau_width:
@@ -634,7 +670,7 @@ def _native_locator(sequence, refine_mode, top_candidates):
     # arrays are already resolved by the coarse scan, so keep its plateau rule.
     if (not use_sat and length // 200 < 2 * width and confirmed.any()
             and np.quantile(interior, 0.70) <= _COMPACT_MAX_BASELINE):
-        compact = _native_compact_satellite(sequence, starts, ends, confirmed, sat_guard)
+        compact = _native_compact_satellite(sequence, starts, ends, confirmed, sat_guard, min_period, max_period)
         if compact is not None:
             starts, ends, width, red, filtered, sat_eligible, confirmed, sat_peak_eligible = compact
             use_sat = True
@@ -642,23 +678,14 @@ def _native_locator(sequence, refine_mode, top_candidates):
     if refine_mode == "satellite" or (refine_mode == "auto" and use_sat):
         mode, score, eligible = "satellite", filtered, sat_eligible
     else:
-        mode = "te"
-        guard = min(5_000_000, length // 40)
-        # A long, locally restricted short tandem tract can also win TF-IDF
-        # specificity when imperfect copies supply hash-sampled 15-mers.
-        eligible = (starts >= guard) & (ends <= length - guard) & (valid >= 0.50) & ~short_dominated
-        local_bp = min(5_000_000, max(4 * width, length // 75))
-        distant_bp = min(30_000_000, max(2 * local_bp, length // 8))
-        local, distant = _local_specificity(sequence, starts, ends, eligible, local_bp, distant_bp)
-        smooth = max(1, round(local_bp / width)) | 1
-        score = _smooth((local - distant) * eligible, smooth) / np.maximum(
-            _smooth(eligible.astype(float), smooth), 1e-12,
-        )
+        mode, eligible = "te", te_eligible
+        score, local, distant = _te_profile(sequence, starts, ends, width, eligible)
     # Very short explicit native inputs may not fit integer coarse end guards.
     if not eligible.any():
         eligible = valid >= 0.50
     if not eligible.any():
-        raise ValueError("Native localization requires an informative coarse window")
+        # Leave the full interval to refinement for an explicit no-signal QC call.
+        return [], width, mode, None, None
 
     peak_mask = sat_peak_eligible if mode == "satellite" and use_sat else eligible
     if mode == "satellite" and confirmed.any():
@@ -668,14 +695,41 @@ def _native_locator(sequence, refine_mode, top_candidates):
     candidates = _ranked_coarse_candidates(starts, ends, score, eligible, peak_mask, alternatives, limit, top_candidates)
     profile = dict(starts=starts, ends=ends, score=score, redundancy=red, local_similarity=local,
                    distant_similarity=distant, eligible=eligible)
-    return candidates, width, mode, profile
+    alternate = None
+    if refine_mode == "auto" and mode == "satellite":
+        # On the original coarse grid, mask confirmed tandem tracts so that
+        # a second satellite island cannot masquerade as TE specificity.
+        a, b, step, mask = coarse
+        if mask.any():
+            te, _, _ = _te_profile(sequence, a, b, step, mask)
+            peaks = mask & _strong_te_peak(te, mask)
+            alt_limit = max(1, min(30_000_000, length // 5) // step)
+            other = _ranked_coarse_candidates(a, b, te, mask, peaks, peaks, alt_limit, 1)
+            if other:
+                alternate = ("te", other[0])
+    elif refine_mode == "auto" and confirmed.any() and np.any(eligible & _strong_te_peak(score, eligible)):
+        # An arm array may be too short to select the SAT branch on a long
+        # chromosome. Report its confirmed peak without relaxing that rule.
+        background = np.quantile(interior, 0.20)
+        peaks = confirmed & (filtered >= _AUTO_MIN_PEAK) & (filtered - background >= _AUTO_MIN_CONTRAST)
+        other = _ranked_coarse_candidates(starts, ends, filtered, sat_eligible, peaks, peaks, limit, 1)
+        if other:
+            alternate = ("satellite", other[0])
+    if alternate:
+        a, b = alternate[1][:2]
+        if candidates[0][0] < b and a < candidates[0][1]:
+            alternate = None
+        else:
+            rest = [c for c in candidates[1:] if c[1] <= a or c[0] >= b]
+            candidates = [candidates[0], alternate[1], *rest][:top_candidates]
+    return candidates, width, mode, profile, alternate
 
 
 def refine_sequence(sequence, *, window_bp=None, smooth_bp=1_000_000, threshold_frac=0.5,
                     method="changepoint", refine_mode="auto", fine_window_bp=None, min_core_bp=None,
                     telomere_guard_bp=_TELOMERE_GUARD_BP, coarse_locator="auto",
                     coarse_trigger_bp=_COARSE_TRIGGER_BP, coarse_flank_bp=None,
-                    coarse_interval=None, top_candidates=_TOP_CANDIDATES):
+                    coarse_interval=None, top_candidates=_TOP_CANDIDATES, min_period=80, max_period=2000):
     """Locate a whole input or refine a supplied candidate, in input-relative coordinates."""
     if coarse_locator not in {"auto", "native", "none", "bed"}:
         raise ValueError(f"Invalid coarse locator: {coarse_locator}")
@@ -683,6 +737,8 @@ def refine_sequence(sequence, *, window_bp=None, smooth_bp=1_000_000, threshold_
         raise ValueError(f"Invalid refinement mode: {refine_mode}")
     if not sequence or coarse_trigger_bp < 1 or (coarse_flank_bp is not None and coarse_flank_bp < 0):
         raise ValueError("Refine requires sequence, a positive coarse trigger and nonnegative flank")
+    if not 80 <= min_period <= max_period <= 2000:
+        raise ValueError("SAT periods must satisfy 80 <= min-period <= max-period <= 2000")
     if top_candidates < 1:
         raise ValueError("Top candidates must be positive")
     if coarse_interval is not None and coarse_locator in {"auto", "bed"}:
@@ -694,10 +750,15 @@ def refine_sequence(sequence, *, window_bp=None, smooth_bp=1_000_000, threshold_
 
     started = perf_counter()
     mode, profile, locator_width, peak = refine_mode, None, None, None
-    candidates = []
+    candidates, alternate = [], None
     if coarse_locator == "native":
-        candidates, locator_width, mode, profile = _native_locator(sequence, refine_mode, top_candidates)
-        coarse_start, coarse_end, peak, _ = candidates[0]
+        candidates, locator_width, mode, profile, alternate = _native_locator(
+            sequence, refine_mode, top_candidates, min_period, max_period,
+        )
+        if candidates:
+            coarse_start, coarse_end, peak, _ = candidates[0]
+        else:
+            coarse_start, coarse_end = 0, len(sequence)
     elif coarse_locator == "bed":
         coarse_start, coarse_end = coarse_interval
         if not 0 <= coarse_start < coarse_end <= len(sequence):
@@ -715,7 +776,7 @@ def refine_sequence(sequence, *, window_bp=None, smooth_bp=1_000_000, threshold_
     result = _refine_candidate(sequence[left:right], window_bp=window_bp, smooth_bp=smooth_bp,
                                threshold_frac=threshold_frac, method=method, refine_mode=mode,
                                fine_window_bp=fine_window_bp, min_core_bp=min_core_bp,
-                               telomere_guard_bp=telomere_guard_bp)
+                               telomere_guard_bp=telomere_guard_bp, min_period=min_period, max_period=max_period)
     if left:
         for field in ("start0", "end0", "peak_start0", "starts", "ends", "coarse_start0", "coarse_end0"):
             result[field] += left
@@ -725,7 +786,10 @@ def refine_sequence(sequence, *, window_bp=None, smooth_bp=1_000_000, threshold_
         result["platform_fraction"] = (result["end0"] - result["start0"]) / len(sequence)
     result.update(coarse_locator=coarse_locator, coarse_peak0=peak, candidate_start0=left,
                   candidate_end0=right, locator_window_bp=locator_width, coarse_profile=profile, refine_mode=refine_mode,
-                  coarse_candidates=candidates,
+                  coarse_candidates=candidates, branch_conflict=int(alternate is not None),
+                  alt_branch=alternate[0] if alternate else "",
+                  alt_start0=alternate[1][0] if alternate else None,
+                  alt_end0=alternate[1][1] if alternate else None,
                   locator_seconds=located - started if coarse_locator != "none" else 0,
                   refine_seconds=perf_counter() - located)
     result["runtime_sec"] = result["locator_seconds"] + result["refine_seconds"]
@@ -757,12 +821,19 @@ def _coarse_intervals(sources, path):
     return intervals
 
 
-def _refined_records(sources, threads, settings, intervals):
+def _refined_records(sources, threads, settings, intervals, sequence_cache, portraits):
     def refine(pair):
         source, sequence = pair
         interval = intervals.get(source.key)
         relative = tuple(u - source.start0 for u in interval) if interval is not None else None
-        return source, refine_sequence(sequence, coarse_interval=relative, **settings)
+        result = refine_sequence(sequence, coarse_interval=relative, **settings)
+        if sequence_cache is not None:
+            key = source.sample, source.chrom
+            a, b = result["start0"], result["end0"]
+            if key in portraits:
+                a, b = portrait_window(0, len(sequence), a, b)
+            sequence_cache[key] = source.start0 + a, sequence[a:b]
+        return source, result
 
     records = load_sequences(sources)
     if threads == 1:
@@ -771,13 +842,15 @@ def _refined_records(sources, threads, settings, intervals):
     with ThreadPoolExecutor(max_workers=threads) as executor:
         while batch := list(islice(records, threads)):
             yield from executor.map(refine, batch)
+            del batch
 
 
 def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, threshold_frac=0.5,
                    method="changepoint", refine_mode="auto", fine_window_bp=None, min_core_bp=None,
                    telomere_guard_bp=_TELOMERE_GUARD_BP, threads=1, coarse_locator="auto",
                    coarse_trigger_bp=_COARSE_TRIGGER_BP, coarse_flank_bp=None, coarse_bed=None,
-                   top_candidates=_TOP_CANDIDATES):
+                   top_candidates=_TOP_CANDIDATES, min_period=80, max_period=2000,
+                   sequence_cache=None, portrait_loci=None):
     if threads < 1:
         raise ValueError("Refinement requires at least 1 worker")
     worker_threads = min(threads, 8)
@@ -785,6 +858,8 @@ def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, thre
         raise ValueError("Supply --coarse-bed with the auto or bed locator")
     sources = list(sources)
     intervals = _coarse_intervals(sources, coarse_bed) if coarse_bed else {}
+    if sequence_cache is not None and portrait_loci is None:
+        portrait_loci = set(portrait_keys((s.sample, s.chrom) for s in sources))
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     rows, refined = [], []
@@ -794,9 +869,10 @@ def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, thre
               "refine_mode", "selected_mode", "peak_redundancy", "baseline_redundancy", "redundancy_contrast",
               "compact_support_bp", "compact_background", "telomere_guard_bp", "coarse_locator", "coarse_peak0",
               "candidate_start0", "candidate_end0", "stage2_coarse_start0", "stage2_coarse_end0",
-              "locator_window_bp", "locator_seconds", "refine_seconds", "runtime_sec"]
+              "locator_window_bp", "locator_seconds", "refine_seconds", "runtime_sec",
+              "qc_status", "branch_conflict", "alt_branch", "alt_start0", "alt_end0"]
     coordinates = {"peak_start0", "coarse_start0", "coarse_end0", "coarse_peak0", "candidate_start0",
-                   "candidate_end0", "stage2_coarse_start0", "stage2_coarse_end0"}
+                   "candidate_end0", "stage2_coarse_start0", "stage2_coarse_end0", "alt_start0", "alt_end0"}
     profile_metrics = ["score", "smoothed_score", "threshold", "row_mean", "top_mean", "local_mean",
                        "redundancy", "segment_mean", "contrast_score", "rank_score", "redundancy_score", "active_score"]
     locator_metrics = ("score", "redundancy", "local_similarity", "distant_similarity", "eligible")
@@ -810,11 +886,11 @@ def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, thre
                         method=method, refine_mode=refine_mode, fine_window_bp=fine_window_bp,
                         min_core_bp=min_core_bp, telomere_guard_bp=telomere_guard_bp, coarse_locator=coarse_locator,
                         coarse_trigger_bp=coarse_trigger_bp, coarse_flank_bp=coarse_flank_bp,
-                        top_candidates=top_candidates)
-        for source, result in _refined_records(sources, worker_threads, settings, intervals):
+                        top_candidates=top_candidates, min_period=min_period, max_period=max_period)
+        for source, result in _refined_records(sources, worker_threads, settings, intervals, sequence_cache, portrait_loci):
             offset = source.start0
             start, end = (offset + result[key] for key in ("start0", "end0"))
-            refined.append(replace(source, start0=start, end0=end))
+            refined.append(replace(source, start0=start, end0=end, qc_status=result["qc_status"]))
             rows.append({
                 "sample": source.sample, "chrom": source.chrom, "record": source.record,
                 "fasta_path": str(source.path), "start0": offset, "end0": source.end0,
@@ -825,7 +901,8 @@ def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, thre
             bed.write(f"{source.record}\t{start}\t{end}\t{source.key}\n")
             if result["coarse_locator"] == "native":
                 for rank, (a, b, _, score) in enumerate(result["coarse_candidates"], 1):
-                    candidates.write(f"{source.record}\t{offset + a}\t{offset + b}\t{source.key}\t{score:.9g}\t{rank}\n")
+                    branch = result["alt_branch"] if rank == 2 and result["branch_conflict"] else result["selected_mode"]
+                    candidates.write(f"{source.record}\t{offset + a}\t{offset + b}\t{source.key}\t{score:.9g}\t{rank}\t{branch}\n")
             elif result["coarse_locator"] == "bed":
                 candidates.write(f"{source.record}\t{offset + result['coarse_start0']}\t"
                                  f"{offset + result['coarse_end0']}\t{source.key}\n")

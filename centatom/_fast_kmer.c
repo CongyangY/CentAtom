@@ -3,6 +3,29 @@
 #include <stdint.h>
 #include <string.h>
 
+static const unsigned char base[256] = {
+    ['A'] = 1, ['a'] = 1, ['C'] = 2, ['c'] = 2,
+    ['G'] = 3, ['g'] = 3, ['T'] = 4, ['t'] = 4
+};
+
+typedef struct {
+    uint64_t forward, reverse;
+    int valid;
+} Rolling;
+
+static inline int64_t advance(Rolling *word, unsigned char c, int k, uint64_t mask) {
+    unsigned v = base[c];
+    if (!v) {
+        word->forward = word->reverse = word->valid = 0;
+        return -1;
+    }
+    word->forward = ((word->forward << 2) | (v - 1)) & mask;
+    word->reverse = (word->reverse >> 2) | ((uint64_t)(4 - v) << (2 * (k - 1)));
+    if (word->valid < k) word->valid++;
+    if (word->valid < k) return -1;
+    return (int64_t)(word->forward < word->reverse ? word->forward : word->reverse);
+}
+
 static PyObject *encode(PyObject *self, PyObject *args) {
     const unsigned char *sequence;
     Py_ssize_t length, step;
@@ -21,39 +44,122 @@ static PyObject *encode(PyObject *self, PyObject *args) {
         return PyErr_Format(PyExc_ValueError, "Invalid canonical k-mer output buffer");
     }
     const uint64_t mask = (UINT64_C(1) << (2 * k)) - 1;
-    const unsigned shift = 2 * (k - 1);
-    unsigned char base[256] = {0};
-    base[(unsigned char)'A'] = 1;
-    base[(unsigned char)'a'] = 1;
-    base[(unsigned char)'C'] = 2;
-    base[(unsigned char)'c'] = 2;
-    base[(unsigned char)'G'] = 3;
-    base[(unsigned char)'g'] = 3;
-    base[(unsigned char)'T'] = 4;
-    base[(unsigned char)'t'] = 4;
     int64_t *codes = output.buf;
-    uint64_t forward = 0, reverse = 0;
-    int valid = 0;
+    Rolling word = {0};
     Py_ssize_t next = k - 1, index = 0;
     Py_BEGIN_ALLOW_THREADS
     for (Py_ssize_t i = 0; i < length; i++) {
-        const unsigned value = base[sequence[i]];
-        if (value) {
-            forward = ((forward << 2) | (value - 1)) & mask;
-            reverse = (reverse >> 2) | ((uint64_t)(4 - value) << shift);
-            if (valid < k) valid++;
-        } else {
-            forward = reverse = 0;
-            valid = 0;
-        }
+        int64_t code = advance(&word, sequence[i], k, mask);
         if (i == next) {
-            codes[index++] = valid < k ? -1 : (int64_t)(forward < reverse ? forward : reverse);
+            codes[index++] = code;
             next += step;
         }
     }
     Py_END_ALLOW_THREADS
     PyBuffer_Release(&output);
     Py_RETURN_NONE;
+}
+
+static PyObject *encode_sampled(PyObject *self, PyObject *args) {
+    const unsigned char *sequence;
+    Py_ssize_t length, rate;
+    int k;
+    if (!PyArg_ParseTuple(args, "y#in", &sequence, &length, &k, &rate)) return NULL;
+    if (k < 1 || k > 31 || rate < 1 || (rate & (rate - 1)))
+        return PyErr_Format(PyExc_ValueError, "Invalid k or sampling rate");
+    if (length > PY_SSIZE_T_MAX / 8) return PyErr_NoMemory();
+    const uint64_t mask = (UINT64_C(1) << (2 * k)) - 1;
+    const int shift = k > 3 ? k - 3 : 1;
+    Rolling word = {0};
+    Py_ssize_t capacity = length / rate, count = 0;
+    PyObject *result = PyByteArray_FromStringAndSize(NULL, capacity * 8);
+    if (!result) return NULL;
+    int64_t *out = (int64_t *)PyByteArray_AS_STRING(result);
+    Py_BEGIN_ALLOW_THREADS
+    for (Py_ssize_t i = 0; i < length; ++i) {
+        int64_t code = advance(&word, sequence[i], k, mask);
+        if (code < 0) continue;
+        uint64_t h = (uint64_t)code;
+        h = ((h ^ (h >> k)) * UINT64_C(0x2C1B3C6D)) & mask;
+        h = ((h ^ (h >> shift)) * UINT64_C(0x297A2D39)) & mask;
+        if ((h ^ (h >> k)) & (rate - 1)) continue;
+        /* Tandem repeats can retain far more words than the nominal rate. */
+        if (count == capacity) {
+            capacity = Py_MIN(length, 2 * capacity + 16);
+            Py_BLOCK_THREADS
+            if (PyByteArray_Resize(result, capacity * 8) < 0) {
+                Py_DECREF(result);
+                return NULL;
+            }
+            out = (int64_t *)PyByteArray_AS_STRING(result);
+            Py_UNBLOCK_THREADS
+        }
+        out[count++] = code;
+    }
+    Py_END_ALLOW_THREADS
+    if (PyByteArray_Resize(result, count * 8) < 0) {
+        Py_DECREF(result);
+        return NULL;
+    }
+    return result;
+}
+
+/* Chained buckets point into a ring of the last max_lag positions. An
+ * expired link ends the search before its slot can be reused. */
+typedef struct {
+    int64_t code;
+    Py_ssize_t previous;
+} Occurrence;
+
+static PyObject *lag_histogram(PyObject *self, PyObject *args) {
+    const unsigned char *sequence;
+    Py_ssize_t length;
+    int k, min_lag, max_lag;
+    if (!PyArg_ParseTuple(args, "y#iii", &sequence, &length, &k, &min_lag, &max_lag))
+        return NULL;
+    if (k < 1 || k > 31 || min_lag < 0 || max_lag < min_lag)
+        return PyErr_Format(PyExc_ValueError, "Invalid k or lag range");
+    Py_ssize_t size = (Py_ssize_t)max_lag + 1;
+    if (size > PY_SSIZE_T_MAX / (Py_ssize_t)sizeof(Occurrence)) return PyErr_NoMemory();
+    PyObject *result = PyByteArray_FromStringAndSize(NULL, size * 8);
+    if (!result) return NULL;
+    int64_t *counts = (int64_t *)PyByteArray_AS_STRING(result);
+    memset(counts, 0, size * 8);
+    const uint64_t mask = (UINT64_C(1) << (2 * k)) - 1;
+    size_t buckets = 1;
+    while (buckets < 2 * (size_t)size) buckets <<= 1;
+    Py_ssize_t *heads = PyMem_Calloc(buckets, sizeof(*heads));
+    Occurrence *ring = PyMem_Malloc(size * sizeof(*ring));
+    if (!heads || !ring) {
+        PyMem_Free(heads);
+        PyMem_Free(ring);
+        Py_DECREF(result);
+        return PyErr_NoMemory();
+    }
+    Rolling word = {0};
+    Py_BEGIN_ALLOW_THREADS
+    for (Py_ssize_t i = 1; i <= length; i++) {
+        int64_t code = advance(&word, sequence[i - 1], k, mask);
+        if (code < 0) continue;
+        size_t bucket = (code ^ (code >> k)) & (buckets - 1);
+        Py_ssize_t prev = heads[bucket];
+        while (prev && i - prev <= max_lag) {
+            Occurrence *hit = &ring[prev % size];
+            if (hit->code == code) {
+                if (i - prev >= min_lag) counts[i - prev]++;
+                break;
+            }
+            prev = hit->previous;
+        }
+        Occurrence *current = &ring[i % size];
+        current->code = code;
+        current->previous = heads[bucket];
+        heads[bucket] = i;
+    }
+    Py_END_ALLOW_THREADS
+    PyMem_Free(heads);
+    PyMem_Free(ring);
+    return result;
 }
 
 static PyObject *csr_spmm_dense(PyObject *self, PyObject *args) {
@@ -117,6 +223,8 @@ static PyObject *csr_spmm_dense(PyObject *self, PyObject *args) {
 
 static PyMethodDef methods[] = {
     {"encode", encode, METH_VARARGS, "Write canonical k-mers into a contiguous int64 buffer."},
+    {"encode_sampled", encode_sampled, METH_VARARGS, "Return sampled canonical int64 words."},
+    {"lag_histogram", lag_histogram, METH_VARARGS, "Return int64 nearest equal-word lag counts."},
     {"csr_spmm_dense", csr_spmm_dense, METH_VARARGS, "Multiply two float32/int32 CSR matrices into a dense float32 buffer."},
     {NULL, NULL, 0, NULL}
 };

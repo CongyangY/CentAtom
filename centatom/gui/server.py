@@ -33,6 +33,7 @@ from ..io_utils import (
     check_minimap2_status,
     fasta_sources,
     load_sequences,
+    portrait_keys,
     write_tsv,
 )
 from ..library import build_library
@@ -871,14 +872,18 @@ class _GuiState:
                 # Step 1: Whole-chromosome localization & boundary refinement
                 t0 = time.perf_counter()
                 refine_dir = outdir / "refine"
-                refined = refine_sources(sources, refine_dir, threads=threads, refine_mode="auto", coarse_locator="auto")
+                sequence_cache = {}
+                keys = [(s.sample, s.chrom) for s in sources]
+                # Studio requests the first 24 loci, publication plots up to 12 representatives.
+                refined = refine_sources(sources, refine_dir, threads=threads, sequence_cache=sequence_cache,
+                                         portrait_loci=set(keys[:24]) | set(portrait_keys(keys)))
                 write_tsv(
                     outdir / "core_manifest.tsv",
-                    ("sample", "chrom", "fasta_path", "record", "start0", "end0"),
+                    ("sample", "chrom", "fasta_path", "record", "start0", "end0", "qc_status"),
                     (
                         dict(
                             sample=s.sample, chrom=s.chrom, fasta_path=s.path,
-                            record=s.record, start0=s.start0, end0=s.end0,
+                            record=s.record, start0=s.start0, end0=s.end0, qc_status=s.qc_status,
                         )
                         for s in refined
                     ),
@@ -886,7 +891,7 @@ class _GuiState:
                 d1 = time.perf_counter() - t0
                 if d1 < 0.22:
                     time.sleep(0.22 - d1)
-                p1 = build_studio_payload(outdir)
+                p1 = build_studio_payload(outdir, sequence_cache=sequence_cache)
                 with self.lock:
                     self.step_states[0] = {"status": "done", "time": f"{d1:.1f}s"}
                     self.step_states[1] = {"status": "run", "time": ""}
@@ -897,11 +902,19 @@ class _GuiState:
                 # Step 2: De novo satellite & retrotransposon library discovery
                 t1 = time.perf_counter()
                 lib_dir = outdir / "build-lib"
-                build_library(((s.name, seq) for s, seq in load_sequences(refined)), lib_dir, threads=threads)
+                selected = [s for s in refined if s.qc_status != "no_signal"]
+                stats = build_library(((s.name, seq) for s, seq in load_sequences(selected, sequence_cache)),
+                                      lib_dir, threads=threads)
+                if stats.get("qc_status") == "no_signal":
+                    with self.lock:
+                        self.step_states[1] = {"status": "wait", "time": ""}
+                        self.error = "no_signal: no informative cores for library discovery"
+                        self.running = False
+                    return
                 d2 = time.perf_counter() - t1
                 if d2 < 0.22:
                     time.sleep(0.22 - d2)
-                p2 = build_studio_payload(outdir)
+                p2 = build_studio_payload(outdir, sequence_cache=sequence_cache)
                 with self.lock:
                     self.step_states[1] = {"status": "done", "time": f"{d2:.1f}s"}
                     self.step_states[2] = {"status": "run", "time": ""}
@@ -918,12 +931,12 @@ class _GuiState:
                     lib_dir / "centatom_lib_meta.tsv",
                     atom_dir,
                     sensitivity="standard",
-                    threads=threads,
+                    threads=threads, sequence_cache=sequence_cache,
                 )
                 d3 = time.perf_counter() - t2
                 if d3 < 0.22:
                     time.sleep(0.22 - d3)
-                p3 = build_studio_payload(outdir)
+                p3 = build_studio_payload(outdir, sequence_cache=sequence_cache)
                 with self.lock:
                     self.step_states[2] = {"status": "done", "time": f"{d3:.1f}s"}
                     self.step_states[3] = {"status": "run", "time": ""}
@@ -940,9 +953,9 @@ class _GuiState:
                     comp_dir,
                     outdir / "plot",
                     refine_dir=refine_dir,
-                    formats=("png", "pdf", "svg"),
+                    formats=("png", "pdf", "svg"), threads=threads, sequence_cache=sequence_cache,
                 )
-                p4 = build_studio_payload(outdir)
+                p4 = build_studio_payload(outdir, sequence_cache=sequence_cache)
                 d4 = time.perf_counter() - t3
 
                 total_elapsed = time.perf_counter() - self.started_at

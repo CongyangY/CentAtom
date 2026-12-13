@@ -131,3 +131,56 @@ def test_hierarchy_labels_rank_by_summed_support_then_first_member():
     # 7 and 4 tie at 10, 3 has 11. Superclusters 1 and 5 tie at 11.
     counts = [5, 10, 5, 11, 7, 4]
     assert _mass_rank_labels(pairs, counts) == [(2, 1), (3, 1), (2, 1), (1, 2), (4, 3), (5, 3)]
+
+
+def test_manifest_permutations_preserve_tied_representatives_and_metadata(tmp_path):
+    from centatom.io_utils import load_sequences, manifest_sources, write_fasta, write_tsv
+
+    rng = np.random.default_rng(940)
+    a, b, sat = dna(rng, 5000), dna(rng, 5000), dna(rng, 178)
+    rows = []
+    for i in range(6):
+        name = f"sample{i}"
+        write_fasta([("chr", a + b + sat * 30)], tmp_path / f"{name}.fa")
+        rows.append(dict(sample=name, chrom="chr", fasta_path=f"{name}.fa", record="chr"))
+    manifest = tmp_path / "panel.tsv"
+    results = []
+    for i, order in enumerate((rows, rows[::-1], rng.permutation(rows))):
+        write_tsv(manifest, list(rows[0]), order)
+        dest = tmp_path / str(i)
+        records = load_sequences(manifest_sources(manifest))
+        stats = build_library(((src.name, seq) for src, seq in records), dest)
+        assert stats["n_rep"] == 2 and stats["n_sat"] == 1
+        del stats["seconds"]
+        results.append((stats, (dest / "centatom_lib.fa").read_bytes(), (dest / "centatom_lib_meta.tsv").read_bytes()))
+    assert results[0] == results[1] == results[2]
+
+
+def test_sparse_neighbors_and_representatives_match_dense_products():
+    from centatom.fast_kmer import tfidf_matrix
+    from centatom.library import _greedy_clusters, _rep_graph, _representative_distances
+
+    rng = np.random.default_rng(943)
+    motifs = [dna(rng, 450) for _ in range(45)]
+    features = tfidf_matrix([motif + dna(rng, 100) for motif in motifs for _ in range(6)], sample_rate=8)
+    dense = (features @ features.T.tocsr()).toarray()
+    np.fill_diagonal(dense, 1)
+    threshold, neighbors = _rep_graph(features)
+    expected = np.clip(np.quantile(np.sort(dense)[:, -5], .35), .08, .15)
+    assert threshold == expected
+    for row, actual in zip(dense, neighbors):
+        indices = np.flatnonzero(row >= expected)
+        np.testing.assert_array_equal(actual, indices[np.argsort(-row[indices], kind="stable")])
+    groups = _greedy_clusters(neighbors)
+    assert groups == [(i, 6) for i in range(0, 270, 6)]
+    indices = [i for i, _ in groups]
+    distances = _representative_distances(features, indices)
+    np.fill_diagonal(distances, 0)
+    np.testing.assert_array_equal(distances, 1 - dense[np.ix_(indices, indices)])
+
+
+def test_partial_short_repeat_does_not_exclude_an_informative_core(tmp_path):
+    unit = dna(np.random.default_rng(942), 178)
+    stats = build_library([("low", "GAA" * 6000 + unit * 25), ("flat", "GAA" * 6000)], tmp_path)
+    assert stats["build_cores"] == ["low"]
+    assert stats["sat_periods_bp"] == [178]

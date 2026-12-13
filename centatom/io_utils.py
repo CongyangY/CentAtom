@@ -110,6 +110,7 @@ class SequenceSource:
     record: str
     start0: int = 0
     end0: int | None = None
+    qc_status: str = ""
 
     @property
     def key(self):
@@ -147,7 +148,7 @@ def manifest_sources(path):
     return _validate_sources([
         SequenceSource(row["sample"], row["chrom"], (path.parent / row["fasta_path"]).resolve(),
                        row.get("record") or "", int(row.get("start0") or 0),
-                       int(row["end0"]) if row.get("end0") else None)
+                       int(row["end0"]) if row.get("end0") else None, row.get("qc_status", ""))
         for row in rows
     ])
 
@@ -175,8 +176,32 @@ def fasta_sources(paths, regions_bed=None):
     return _validate_sources(sources)
 
 
-def load_sequences(sources):
+def portrait_window(s0, s1, c0, c1):
+    """Clip a locus portrait to the supplied sequence interval."""
+    flank = max(250_000, min(4_500_000, int(0.45 * (c1 - c0))))
+    return max(s0, c0 - flank), min(s1, c1 + flank)
+
+
+def portrait_keys(keys, limit=12):
+    keys = sorted(keys, key=lambda k: (k[1], k[0]))
+    if len(keys) <= limit:
+        return keys
+    first = {}
+    for key in keys:
+        first.setdefault(key[1], key)
+    return list(first.values())[:limit]
+
+
+def load_sequences(sources, sequence_cache=None):
     """Yield sequence intervals in request order within each FASTA."""
+    if sequence_cache is not None:
+        for source in sources:
+            start, window = sequence_cache[source.sample, source.chrom]
+            a, b = source.start0 - start, source.end0 - start
+            if not 0 <= a < b <= len(window):
+                raise ValueError(f"{source.key}: interval is outside the cached window")
+            yield source, window[a:b]
+        return
     groups = {}
     for source in sources:
         groups.setdefault(source.path, []).append(source)
@@ -204,7 +229,7 @@ def load_sequences(sources):
             end = len(sequence) if source.end0 is None else source.end0
             if not source.start0 < end <= len(sequence):
                 raise ValueError(f"{source.key}: interval is outside {record} (length {len(sequence)})")
-            real_source = SequenceSource(source.sample, source.chrom, path, record, source.start0, end)
+            real_source = SequenceSource(source.sample, source.chrom, path, record, source.start0, end, source.qc_status)
             remaining[record] -= 1
             if not remaining[record]:
                 del records[record]

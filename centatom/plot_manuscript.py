@@ -17,10 +17,15 @@ force-stitching unsupported panels):
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 import math
+import multiprocessing
 import os
 from pathlib import Path
 
+import matplotlib
+
+matplotlib.use("Agg")
 import matplotlib.font_manager as fm
 import matplotlib.gridspec as gridspec
 import matplotlib.patches as patches
@@ -38,7 +43,7 @@ except ImportError:
     from ._numerics import dendrogram, linkage, squareform
 
 from .fast_kmer import canonical_kmers, tfidf_matrix
-from .io_utils import SequenceSource, load_sequences, read_fasta, read_tsv
+from .io_utils import SequenceSource, load_sequences, portrait_keys, portrait_window, read_fasta, read_tsv
 
 _ARIAL_PATHS = (
     "/System/Library/Fonts/Supplemental/Arial.ttf",
@@ -116,9 +121,9 @@ def _panel_badge(ax, letter: str, x: float = -0.10, y: float = 1.05) -> None:
 _OUTPUT_FORMATS: tuple[str, ...] = ("png", "pdf")
 
 
-def _save_pub(fig, out_stem: Path) -> None:
+def _save_pub(fig, out_stem: Path, formats=None) -> None:
     out_stem.parent.mkdir(parents=True, exist_ok=True)
-    for ext in _OUTPUT_FORMATS:
+    for ext in formats or _OUTPUT_FORMATS:
         fig.savefig(
             out_stem.parent / f"{out_stem.name}.{ext}",
             dpi=300 if ext == "png" else None,
@@ -530,25 +535,16 @@ def render_locus_portraits_if_sequences_present(
     truth_intervals: dict,
     output: Path,
     max_portraits: int = 12,
+    threads: int = 1,
+    sequence_cache=None,
 ) -> None:
     locus_meta = _collect_locus_meta(atomize_dir, refine_dir, core_extents)
     if not locus_meta:
         return
 
-    # Select all loci when <= max_portraits; otherwise 1 representative core per chromosome
-    avail_keys = [k for k in sorted(locus_meta.keys(), key=lambda k: (k[1], k[0])) if k in cores]
+    avail_keys = portrait_keys(locus_meta.keys() & cores.keys(), max_portraits)
     if not avail_keys:
         return
-    if len(avail_keys) > max_portraits:
-        seen_chroms: set[str] = set()
-        selected = []
-        for k in avail_keys:
-            if k[1] not in seen_chroms:
-                seen_chroms.add(k[1])
-                selected.append(k)
-            if len(selected) >= max_portraits:
-                break
-        avail_keys = selected
 
     # Load window profiles if present
     fine_by_key: dict[tuple[str, str], list[dict]] = defaultdict(list)
@@ -562,19 +558,13 @@ def render_locus_portraits_if_sequences_present(
                 coarse_by_key[(row["sample"], row["chrom"])].append(row)
 
     sources = []
-    windows_by_key: dict[tuple[str, str], tuple[int, int]] = {}
     for key in avail_keys:
         m = locus_meta[key]
         s0, s1 = m["seq_start0"], m["seq_end0"]
         c0, c1 = m["core_start0"], m["core_end0"]
-        core_len = max(1, c1 - c0)
-        avail_flank = max(0, max(c0 - s0, s1 - c1))
-        flank = min(avail_flank, max(250_000, min(4_500_000, int(0.45 * core_len))))
-        w0 = max(s0, c0 - flank)
-        w1 = min(s1, c1 + flank) if s1 > w0 else c1
+        w0, w1 = portrait_window(s0, s1, c0, c1)
         if w1 - w0 < 5_000:
             continue
-        windows_by_key[key] = (w0, w1)
         sources.append(SequenceSource(key[0], key[1], m["fasta_path"], m["record"], w0, w1))
 
     if not sources:
@@ -583,10 +573,38 @@ def render_locus_portraits_if_sequences_present(
     portraits_dir = output / "locus_portraits"
     cmap, _ = _build_subfamily_colormap(cores, cluster_labels)
 
-    for src, win_seq in load_sequences(sources):
-        key = (src.sample, src.chrom)
-        w0, w1 = windows_by_key[key]
-        c0, c1 = core_extents[key]
+    def jobs():
+        for src, win_seq in load_sequences(sources, sequence_cache):
+            key = src.sample, src.chrom
+            yield (src, win_seq, core_extents[key], cores[key], locus_meta[key]["mode"],
+                   fine_by_key[key], coarse_by_key[key])
+
+    common = cmap, cluster_labels, truth_intervals, portraits_dir, _OUTPUT_FORMATS
+    if threads == 1 or len(sources) < 4:
+        _render_portraits(jobs(), *common)
+    else:
+        # Keep each worker's Matplotlib state private. Send only one cropped
+        # window and its own tracks per job, never the full sequence cache.
+        with ProcessPoolExecutor(max_workers=min(threads, 3), mp_context=multiprocessing.get_context("spawn")) as pool:
+            futures = [pool.submit(_render_portraits, [job], *common) for job in jobs()]
+            for future in futures:
+                future.result()
+
+
+def _triangle_cells(edges, similarity, vmin):
+    i, j = np.triu_indices(len(similarity))
+    values = similarity[i, j].astype(float)
+    keep = values > vmin * 0.6
+    i, j = i[keep], j[keep]
+    left = edges[i[:, None] + [0, 0, 1, 1]]
+    right = edges[j[:, None] + [0, 1, 1, 0]]
+    vertices = np.stack((0.5 * (left + right), np.maximum(0., 0.5 * (right - left))), axis=-1)
+    return vertices, values[keep]
+
+
+def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_dir, formats):
+    for src, win_seq, (c0, c1), atoms, mode_str, fine_rows, coarse_rows in records:
+        w0, w1 = src.start0, src.end0
         seq_len = len(win_seq)
         if seq_len < 5_000:
             continue
@@ -629,23 +647,7 @@ def render_locus_portraits_if_sequences_present(
         L_mb = seq_len / 1e6
         edges_mb = w0_mb + np.r_[starts, seq_len] / 1e6
 
-        polys, vals = [], []
-        for i in range(n_win):
-            x_i0, x_i1 = edges_mb[i], edges_mb[i + 1]
-            for j in range(i, n_win):
-                v = float(S[i, j])
-                if v <= vmin * 0.6:
-                    continue
-                x_j0, x_j1 = edges_mb[j], edges_mb[j + 1]
-                polys.append([
-                    (0.5 * (x_i0 + x_j0), max(0.0, 0.5 * (x_j0 - x_i0))),
-                    (0.5 * (x_i0 + x_j1), 0.5 * (x_j1 - x_i0)),
-                    (0.5 * (x_i1 + x_j1), max(0.0, 0.5 * (x_j1 - x_i1))),
-                    (0.5 * (x_i1 + x_j0), max(0.0, 0.5 * (x_j0 - x_i1))),
-                ])
-                vals.append(v)
-
-        atoms = cores[key]
+        polys, vals = _triangle_cells(edges_mb, S, vmin)
         loc_cls_bp = Counter()
         for _, _, bp, _, cls, _ in atoms:
             loc_cls_bp[cls] += bp
@@ -663,7 +665,7 @@ def render_locus_portraits_if_sequences_present(
             ax_tri = fig.add_subplot(loc_gs[0])
             norm_s = Normalize(vmin=vmin, vmax=vmax, clip=True)
             pc = PolyCollection(
-                polys, array=np.array(vals), cmap=_SIM_CMAP, norm=norm_s,
+                polys, array=vals, cmap=_SIM_CMAP, norm=norm_s,
                 edgecolors="none", antialiased=False, rasterized=True,
             )
             ax_tri.add_collection(pc)
@@ -696,8 +698,8 @@ def render_locus_portraits_if_sequences_present(
 
             # Panel B (exact Manuscript Fig. 1E: Window score + 3-segment changepoint step fit)
             ax_sig = fig.add_subplot(loc_gs[1])
-            f_rows = [r for r in fine_by_key.get(key, []) if int(r["end0"]) >= w0 and int(r["start0"]) <= w1]
-            c_rows = [r for r in coarse_by_key.get(key, []) if int(r["end0"]) >= w0 and int(r["start0"]) <= w1]
+            f_rows = [r for r in fine_rows if int(r["end0"]) >= w0 and int(r["start0"]) <= w1]
+            c_rows = [r for r in coarse_rows if int(r["end0"]) >= w0 and int(r["start0"]) <= w1]
             if f_rows and c_rows:
                 flo = min(int(r["start0"]) for r in f_rows)
                 fhi = max(int(r["end0"]) for r in f_rows)
@@ -729,7 +731,6 @@ def render_locus_portraits_if_sequences_present(
 
             ax_sig.set_xlim(w0_mb, w1_mb)
             ax_sig.xaxis.set_major_locator(plt.MaxNLocator(nbins=6))
-            mode_str = locus_meta[key].get("mode", "auto")
             ax_sig.set_ylabel("Redundancy" if mode_str == "satellite" else "Score")
             ax_sig.set_xlabel("Candidate region coordinate (Mb)", fontsize=7.4, labelpad=1.2)
             _despine(ax_sig)
@@ -822,7 +823,7 @@ def render_locus_portraits_if_sequences_present(
                 )
 
             safe_name = f"portrait_{src.sample}_{src.chrom}".replace("/", "_")
-            _save_pub(fig, portraits_dir / safe_name)
+            _save_pub(fig, portraits_dir / safe_name, formats)
 
 
 # ==============================================================================
@@ -837,6 +838,7 @@ def render_pangenome_synteny_if_applicable(
     compare_dir: Path,
     refine_dir: Path | None,
     output: Path,
+    sequence_cache=None,
 ) -> None:
     samples_set = {s for s, _ in cores}
     if len(samples_set) < 2:
@@ -850,7 +852,7 @@ def render_pangenome_synteny_if_applicable(
 
     by_chrom: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for key in cores:
-        if key in locus_meta:
+        if key in locus_meta and cores[key]:
             by_chrom[key[1]].append(key)
 
     eligible_chroms = [ch for ch, ks in sorted(by_chrom.items()) if len({s for s, _ in ks}) >= 2]
@@ -879,7 +881,7 @@ def render_pangenome_synteny_if_applicable(
             if c1 > c0:
                 needed_sources.append(SequenceSource(key[0], key[1], m["fasta_path"], m["record"], c0, c1))
     seq_by_key: dict[tuple[str, str], bytes] = {}
-    for src, core_seq in load_sequences(needed_sources):
+    for src, core_seq in load_sequences(needed_sources, sequence_cache):
         seq_by_key[(src.sample, src.chrom)] = core_seq
 
     for chrom in eligible_chroms:

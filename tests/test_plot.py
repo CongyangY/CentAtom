@@ -286,3 +286,21 @@ def test_undefined_mantel_compare_and_plot(tmp_path, count):
     compare_atoms(atomize, compare)
     assert not (compare / "mantel_pairs.tsv").exists()
     assert not (compare / "mantel_vs_gene.tsv").exists()
+
+
+def test_triangle_vertices_and_colors_match_scalar_geometry():
+    from centatom.plot_manuscript import _triangle_cells
+
+    edges = np.array([2., 2.1, 2.2, 2.235])
+    sim = np.array([[.1, .3, .14], [.3, 0., .4], [.14, .4, .2]], dtype=np.float32)
+    polys, values = _triangle_cells(edges, sim, .2)
+    expected, colors = [], []
+    for i in range(3):
+        for j in range(i, 3):
+            if float(sim[i, j]) <= .12:
+                continue
+            corners = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)]
+            expected.append([(.5 * (edges[a] + edges[b]), max(0., .5 * (edges[b] - edges[a]))) for a, b in corners])
+            colors.append(float(sim[i, j]))
+    np.testing.assert_array_equal(polys, expected)
+    np.testing.assert_array_equal(values, colors)

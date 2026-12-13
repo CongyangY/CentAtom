@@ -67,3 +67,77 @@ def test_nested_rep_can_map_inside_large_satellite_query_insertion():
         ("SAT", 2000, 0), ("REP", 2000, 0), ("SAT", 2000, 0),
     ]
     assert (assigned, unassigned) == (6000, 0)
+
+
+def test_nested_sequences_base_precision_and_recall(tmp_path):
+    import numpy as np
+    from centatom.atomize import atomize_sources
+    from centatom.io_utils import SequenceSource, read_tsv, write_fasta, write_tsv
+
+    rng = np.random.default_rng(491)
+
+    def dna(n):
+        return bytes(rng.choice(np.frombuffer(b"ACGT", dtype=np.uint8), n))
+
+    def rc(seq):
+        return seq.translate(bytes.maketrans(b"ACGT", b"TGCA"))[::-1]
+
+    sat, a, b = dna(178), dna(5000), dna(5000)
+    # The 65 bp interruption is unassigned in the truth. B interrupts A,
+    # and the nested block itself interrupts the satellite array.
+    pieces = [(0, dna(500)), (1, sat * 50), (0, dna(65)), (1, sat * 46), (2, a[:2500]),
+              (3, rc(b)), (2, a[2500:]), (1, sat * 40), (2, rc(a)), (1, sat * 35), (3, b), (0, dna(800))]
+    truth = np.concatenate([np.full(len(seq), family, np.uint8) for family, seq in pieces])
+    sequence = b"".join(seq for _, seq in pieces)
+    write_fasta([("core", sequence)], tmp_path / "seq.fa")
+    library = [("SAT", sat * 28), ("A", a), ("B", b)]
+    write_fasta(library, tmp_path / "lib.fa")
+    meta = [dict(lib_id=name, cluster=name, length_bp=len(seq), period_bp=178 if name == "SAT" else "",
+                 channel="SAT" if name == "SAT" else "REP") for name, seq in library]
+    write_tsv(tmp_path / "lib.tsv", list(meta[0]), meta)
+    source = SequenceSource("test", "core", tmp_path / "seq.fa", "core")
+    summary, = atomize_sources([source], tmp_path / "lib.fa", tmp_path / "lib.tsv", tmp_path)
+    pred = np.zeros_like(truth)
+    atoms = read_tsv(tmp_path / "atoms/test_core.atoms.tsv.gz")
+    assert {"A", "B"} <= {row["lib_id"] for row in atoms if row["strand"] == "-"}
+    for row in atoms:
+        start, end = int(row["start0"]), int(row["end0"])
+        assert not pred[start:end].any()
+        pred[start:end] = ("", "SAT", "A", "B").index(row["lib_id"])
+    assert np.count_nonzero(pred) == summary["assigned_bp"]
+    assert summary["assigned_bp"] + summary["unassigned_bp"] == len(truth)
+    for family in (1, 2, 3):
+        tp = np.count_nonzero((pred == family) & (truth == family))
+        precision = tp / np.count_nonzero(pred == family)
+        recall = tp / np.count_nonzero(truth == family)
+        assert min(precision, recall) >= .98, (family, precision, recall)
+
+
+def test_batched_tiles_preserve_core_order_offsets_and_empty_core(tmp_path, monkeypatch):
+    import gzip
+    import numpy as np
+    from centatom import atomize
+    from centatom.io_utils import SequenceSource, write_fasta, write_tsv
+
+    rng = np.random.default_rng(891)
+    rep = bytes(rng.choice(np.frombuffer(b"ACGT", dtype=np.uint8), 5000))
+    library, meta = tmp_path / "lib.fa", tmp_path / "meta.tsv"
+    write_fasta([("r", rep)], library)
+    row = dict(lib_id="r", channel="REP", cluster="r", length_bp=len(rep))
+    write_tsv(meta, list(row), [row])
+    seqs = [b"N" * 96_000 + rep + b"N" * 120_000, b"N" * 5000, rep * 2]
+    path = tmp_path / "cores.fa"
+    write_fasta([(str(i), seq) for i, seq in enumerate(seqs)], path)
+    sources = [SequenceSource("s", str(i), path, str(i), 100) for i in range(3)]
+    for src in sources:
+        atomize.atomize_sources([src], library, meta, tmp_path / src.chrom)
+    # Split a core across batches, then mix several cores with repeated tile names.
+    monkeypatch.setattr(atomize, "_BATCH_TILES", 2)
+    batch = tmp_path / "batch"
+    rows = atomize.atomize_sources(sources, library, meta, batch, threads=8)
+    assert [r["chrom"] for r in rows] == ["0", "1", "2"]
+    assert rows[1]["qc_status"] == "zero_coverage" and rows[1]["median_div_jc"] == ""
+    for src in sources:
+        name = f"{src.name}.atoms.tsv.gz"
+        with gzip.open(batch / "atoms" / name) as got, gzip.open(tmp_path / src.chrom / "atoms" / name) as ref:
+            assert got.read() == ref.read()

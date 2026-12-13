@@ -28,3 +28,20 @@ def test_tfidf_deterministic_sampled():
     assert first.nnz
     np.testing.assert_allclose(first.toarray()[0], first.toarray()[1])
     assert (stable_mix(np.array([0, 1, 2]), 15) < 2**30).all()
+
+
+@pytest.mark.parametrize("k", [1, 12, 15, 31])
+def test_sampled_and_nearest_lags_exact(k):
+    from centatom.fast_kmer import encode_sampled, lag_histogram
+
+    if _fast_kmer is None:
+        pytest.skip("optional C extension unavailable")
+    rng = np.random.default_rng(101)
+    motif = bytes(rng.choice(np.frombuffer(b"ACGTacgt", dtype=np.uint8), 178))
+    for sequence in (b"", b"N" * 100, b"A" * 5000, motif * 18 + b"NN" + motif * 12):
+        for rate in (1, 8, 32, 64):
+            np.testing.assert_array_equal(encode_sampled(sequence, k, rate, backend="c"),
+                                          encode_sampled(sequence, k, rate, backend="numpy"))
+        for low, high in ((1, 2000), (80, 178), (0, 7)):
+            np.testing.assert_array_equal(lag_histogram(sequence, k, low, high, backend="c"),
+                                          lag_histogram(sequence, k, low, high, backend="numpy"))

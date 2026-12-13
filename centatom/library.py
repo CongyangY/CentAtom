@@ -21,7 +21,7 @@ try:
 except ImportError:
     from ._numerics import csr_matrix, fcluster, linkage, squareform
 
-from .fast_kmer import canonical_kmers, tfidf_matrix
+from .fast_kmer import canonical_kmers, lag_histogram, tfidf_matrix
 from .io_utils import resolve_minimap2, write_fasta, write_tsv
 
 
@@ -32,15 +32,6 @@ class _Satellite:
     unit: str
     support: int
     array_bp: int
-
-
-def _lag_histogram(codes, max_period):
-    """Count distances to the nearest occurrence of the same 12-mer."""
-    valid = np.flatnonzero(codes >= 0)
-    order = valid[np.argsort(codes[valid], kind="stable")]
-    near = np.diff(order)
-    same_word = codes[order[1:]] == codes[order[:-1]]
-    return np.bincount(near[same_word & (near <= max_period)], minlength=max_period + 1)
 
 
 def _lag_agreement(codes, period):
@@ -109,7 +100,7 @@ def _find_satellites(records, min_period, max_period):
         for start in range(0, max(1, len(sequence) - step_bp), step_bp):
             window = sequence[start:start + window_bp]
             codes = canonical_kmers(window, 12)
-            histogram = _lag_histogram(codes, 2000)
+            histogram = lag_histogram(window, 12, 1, 2000)
             null = np.median(histogram[80:])
             cutoff = max(20, 8 * (1 + null), 0.002 * len(codes))
             peaks = np.flatnonzero(histogram[min_period:max_period + 1] >= cutoff) + min_period
@@ -183,7 +174,7 @@ def _fragment_satellite(fragment, codes, min_period, max_period):
     limit = min(max_period, len(fragment) // 3)
     if limit < min_period:
         return None
-    histogram = _lag_histogram(codes, min(max_period + 2, len(codes) - 1))
+    histogram = lag_histogram(fragment, 12, 1, min(max_period + 2, len(codes) - 1))
     support = np.convolve(histogram, np.ones(5, dtype=int), mode="same")
     peaks = np.flatnonzero(support[min_period:limit + 1] >= max(15, 0.02 * len(codes))) + min_period
     tested = []
@@ -256,31 +247,68 @@ def _screen_fragments(records, chunk_bp, min_period, max_period, satellites):
     return fragments, locations, rescued, periodic_excluded, containment_excluded
 
 
-def _greedy_clusters(similarity, threshold):
-    adjacent = similarity >= threshold
-    np.fill_diagonal(adjacent, True)
-    active = np.ones(len(similarity), dtype=bool)
-    degree = adjacent.sum(axis=1)
+def _rep_graph(features):
+    """Two passes over the same float32 products. Store only ordered neighbor IDs."""
+    n = features.shape[0]
+    transpose = features.T.tocsr()
+
+    def blocks():
+        for start in range(0, n, 256):
+            stop = min(start + 256, n)
+            local = (features[start:stop] @ transpose).toarray()
+            local[np.arange(stop - start), np.arange(start, stop)] = 1
+            yield start, local
+
+    fourth = np.empty(n, dtype=np.float32)
+    for start, local in blocks():
+        local.partition(n - 5, axis=1)
+        fourth[start:start + len(local)] = local[:, -5]
+    threshold = float(np.clip(np.quantile(fourth, 0.35), 0.08, 0.15))
+    adjacent = []
+    for _, local in blocks():
+        for row in local:
+            neighbors = np.flatnonzero(row >= threshold)
+            # Stable descending similarity, then canonical fragment index.
+            order = np.argsort(-row[neighbors], kind="stable")
+            adjacent.append(neighbors[order].astype(np.int32))
+    return threshold, adjacent
+
+
+def _greedy_clusters(adjacent):
+    active = np.ones(len(adjacent), dtype=bool)
+    degree = np.array([len(row) for row in adjacent])
     groups = []
     while degree.max() >= 5:
         seed = int(degree.argmax())
-        compatible = adjacent[seed] & active
-        compatible[seed] = False
-        neighbors = np.flatnonzero(compatible)
-        neighbors = neighbors[np.argsort(-similarity[seed, neighbors], kind="stable")]
+        neighbors = adjacent[seed]
+        compatible = set(neighbors[active[neighbors]])
+        compatible.discard(seed)
         members = [seed]
         for neighbor in neighbors:
-            if compatible[neighbor]:
+            if neighbor in compatible:
                 members.append(neighbor)
-                compatible &= adjacent[neighbor]
+                compatible.intersection_update(adjacent[neighbor])
         if len(members) < 5:
             degree[seed] = -1
             continue
         groups.append((seed, len(members)))
         active[members] = False
-        degree -= adjacent[:, members].sum(axis=1)
+        # Cosine adjacency is symmetric and each row contains unique IDs.
+        for member in members:
+            degree[adjacent[member]] -= 1
         degree[members] = -1
     return groups
+
+
+def _representative_distances(features, indices):
+    # Retain full-cohort IDF and normalization, including below-threshold pairs.
+    # Both CSR implementations provide contiguous row slices.
+    rows = [slice(features.indptr[i], features.indptr[i + 1]) for i in indices]
+    ptr = np.cumsum([0] + [r.stop - r.start for r in rows])
+    data = np.concatenate([features.data[r] for r in rows])
+    cols = np.concatenate([features.indices[r] for r in rows])
+    reps = csr_matrix((data, cols, ptr), shape=(len(rows), features.shape[1]))
+    return 1 - (reps @ reps.T.tocsr()).toarray()
 
 
 def _alignment_rows(executable, arguments):
@@ -387,6 +415,16 @@ def _annotate(metadata, consensus_fasta, reference, table, minimap2, threads):
             row.update(known_family=family, known_identity=round(identity, 8))
 
 
+def _flat_background(sequence):
+    """Recognize gaps and exact short-period tracts without a refinement profile."""
+    if not sequence.strip("N"):
+        return True
+    # Use the same 1–50 bp short-lag range as monomer screening. A repeated
+    # prefix only proposes the period. Every base must agree across the tract.
+    period = sequence.find(sequence[:50], 1, 100)
+    return period > 0 and sequence.startswith(sequence[period:])
+
+
 def build_library(records, outdir, *, chunk_bp=5000, min_period=80, max_period=2000,
                   annotate_lib=None, annotation_table=None, minimap2=None, threads=1):
     """Build local REP templates and phase-independent SAT consensus multimers."""
@@ -397,12 +435,20 @@ def build_library(records, outdir, *, chunk_bp=5000, min_period=80, max_period=2
         raise ValueError("build-lib requires chunk-bp >= 15 and threads >= 1")
     if annotation_table is not None and annotate_lib is None:
         raise ValueError("an annotation table requires an annotation FASTA")
-    records = [(name, seq.decode("ascii") if isinstance(seq, bytes) else seq) for name, seq in records]
-    records = [(name, seq.upper()) for name, seq in records]
-    if not records:
-        raise ValueError("build-lib requires at least one sequence")
+    records = ((name, (seq.decode("ascii") if isinstance(seq, bytes) else seq).upper()) for name, seq in records)
+    # This order makes every fragment index a canonical tie key (source, offset).
+    # Sequence content resolves duplicate names supplied directly to the Python API.
+    records = sorted((name, seq) for name, seq in records if not _flat_background(seq))
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
+
+    if not records:
+        stats = dict(qc_status="no_signal", build_core_bp=0, build_cores=[], n_rep=0, n_sat=0,
+                     library_bp=0, seconds=perf_counter() - started)
+        for filename in ("centatom_lib.fa", "centatom_lib_meta.tsv"):
+            (outdir / filename).unlink(missing_ok=True)
+        (outdir / "build_lib_stats.json").write_text(json.dumps(stats, indent=2) + "\n")
+        return stats
 
     sat_candidates = _find_satellites(records, min_period, max_period)
     satellites = _satellite_representatives(sat_candidates)
@@ -425,25 +471,16 @@ def build_library(records, outdir, *, chunk_bp=5000, min_period=80, max_period=2
     rep_labels = []
     if len(fragments) >= 5:
         features = tfidf_matrix(fragments, k=15, sample_rate=8)
-        n = len(fragments)
-        similarity = np.empty((n, n), dtype=np.float32)
-        fourth_neighbor = np.empty(n, dtype=np.float32)
-        transpose = features.T.tocsr()
-        for start in range(0, n, 256):
-            stop = min(start + 256, n)
-            local = (features[start:stop] @ transpose).toarray()
-            local[np.arange(stop - start), np.arange(start, stop)] = 1
-            similarity[start:stop] = local
-            local.partition(n - 5, axis=1)
-            fourth_neighbor[start:stop] = local[:, -5]
-        threshold = float(np.clip(np.quantile(fourth_neighbor, 0.35), 0.08, 0.15))
-        groups = _greedy_clusters(similarity, threshold)
+        threshold, adjacent = _rep_graph(features)
+        groups = _greedy_clusters(adjacent)
+        del adjacent
         with tempfile.TemporaryDirectory(prefix=".rep-", dir=outdir) as scratch:
             executable = resolve_minimap2(minimap2) if len(groups) > 1 else None
             repeats = _dereplicate_repeats(groups, fragments, Path(scratch) / "candidates.fa",
                                            executable, threads)[:250]
         indices = [index for index, _ in repeats]
-        rep_labels = _hierarchy(1 - similarity[np.ix_(indices, indices)], 0.65, 0.90)
+        if indices:
+            rep_labels = _hierarchy(_representative_distances(features, indices), 0.65, 0.90)
 
     sat_words = [words for _, _, words in satellites]
     sat_distance = np.zeros((len(sat_words), len(sat_words)))

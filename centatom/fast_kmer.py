@@ -58,16 +58,40 @@ def stable_mix(codes, k):
     return words ^ (words >> half)
 
 
-def tfidf_matrix(sequences, k=15, sample_rate=32):
-    """Build L2-normalized CSR features. A mask selects one in sample_rate words."""
+def encode_sampled(sequence, k, sample_rate, *, backend="auto"):
+    """Return valid canonical words in genomic order after deterministic sampling."""
     if sample_rate < 1 or sample_rate & (sample_rate - 1):
         raise ValueError("sample_rate must be a positive power of two")
+    sequence = sequence.encode("ascii") if isinstance(sequence, str) else bytes(sequence)
+    if backend in {"auto", "c"} and _fast_kmer is not None:
+        return np.frombuffer(_fast_kmer.encode_sampled(sequence, k, sample_rate), dtype=np.int64)
+    codes = canonical_kmers(sequence, k, backend=backend)
+    codes = codes[codes >= 0]
+    if sample_rate > 1:
+        codes = codes[(stable_mix(codes, k) & (sample_rate - 1)) == 0]
+    return codes
+
+
+def lag_histogram(sequence, k, min_lag, max_lag, *, backend="auto"):
+    """Count consecutive occurrences of each canonical word at their original starts."""
+    if not 0 <= min_lag <= max_lag:
+        raise ValueError("Invalid lag range")
+    sequence = sequence.encode("ascii") if isinstance(sequence, str) else bytes(sequence)
+    if backend in {"auto", "c"} and _fast_kmer is not None:
+        return np.frombuffer(_fast_kmer.lag_histogram(sequence, k, min_lag, max_lag), dtype=np.int64)
+    codes = canonical_kmers(sequence, k, backend=backend)
+    valid = np.flatnonzero(codes >= 0)
+    order = valid[np.argsort(codes[valid], kind="stable")]
+    near = np.diff(order)
+    same_word = codes[order[1:]] == codes[order[:-1]]
+    return np.bincount(near[same_word & (near >= min_lag) & (near <= max_lag)], minlength=max_lag + 1)
+
+
+def tfidf_matrix(sequences, k=15, sample_rate=32):
+    """Build L2-normalized CSR features. A mask selects one in sample_rate words."""
     keys, counts, offsets = [], [], [0]
     for sequence in sequences:
-        codes = canonical_kmers(sequence, k)
-        codes = codes[codes >= 0]
-        if sample_rate > 1:
-            codes = codes[(stable_mix(codes, k) & (sample_rate - 1)) == 0]
+        codes = encode_sampled(sequence, k, sample_rate)
         words, frequencies = np.unique(codes, return_counts=True)
         keys.append(words)
         counts.append(frequencies)

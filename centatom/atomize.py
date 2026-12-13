@@ -7,20 +7,22 @@ import subprocess
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import numpy as np
 
-from .io_utils import load_sequences, read_fasta, read_tsv, resolve_minimap2, write_fasta, write_tsv
+from .io_utils import load_sequences, read_fasta, read_tsv, resolve_minimap2, write_tsv
 
 ATOM_FIELDS = ("sample", "chrom", "start0", "end0", "bp", "lib_id", "supercluster", "cluster",
                "channel", "known_family", "div_jc", "integrity", "matches", "mismatches",
                "consensus_span_bp", "strand")
 SUMMARY_FIELDS = ("sample", "chrom", "fasta_path", "record", "start0", "end0", "core_bp",
                   "assigned_bp", "unassigned_bp", "coverage", "rep_bp", "sat_bp", "rep_fraction",
-                  "sat_fraction", "median_div_jc", "n_atoms", "n_alignments", "mapping_seconds", "seconds")
+                  "sat_fraction", "median_div_jc", "n_atoms", "n_alignments", "mapping_seconds", "seconds",
+                  "qc_status")
 _CIGAR = re.compile(r"([1-9][0-9]*)([=XID])")
 
 
@@ -152,22 +154,40 @@ def assign_atoms(hits, metadata, core_bp, min_atom_bp=150):
     return atoms, assigned, unassigned
 
 
-def _tile_queries(sequence, path):
-    tile_bp, overlap_bp = 100_000, 5_000
-    step = tile_bp - overlap_bp
-    # Provide overlapping queries so a repeat near a tile edge can be mapped whole.
-    count = 1 + max(0, len(sequence) - tile_bp + step - 1) // step
-    tiles = {f"tile{i}": (offset, min(tile_bp, len(sequence) - offset))
-             for i in range(count) for offset in (i * step,)}
-    write_fasta(((name, sequence[offset:offset + length]) for name, (offset, length) in tiles.items()), path)
-    return tiles
+_TILE_BP = 100_000
+_BATCH_TILES = 160  # <= 16 Mb of sequence including overlaps
 
 
-def _map_core(executable, options, library, library_lengths, sequence, scratch, log, min_atom_bp):
-    query = scratch / "query.fa"
-    tiles = _tile_queries(sequence, query)
-    hits = []
-    command = [executable, *options, str(library), str(query)]
+def _query_tiles(records):
+    step = _TILE_BP - 5_000
+    for source, sequence in records:
+        for i, offset in enumerate(range(0, len(sequence), step)):
+            tile = sequence[offset:offset + _TILE_BP]
+            last = offset + len(tile) == len(sequence)
+            yield source, f"tile{i}", offset, tile, last
+            if last:
+                break
+
+
+def _map_batch(executable, options, threads, library, library_lengths, batch, hits, query, log, min_atom_bp):
+    # minimap2 hashes the query name when breaking ties. Preserve tileN exactly
+    # and carry the unique core ID in a FASTA comment copied to PAF by -y.
+    sources = list(dict.fromkeys(row[0] for row in batch))
+    indices = {source: i for i, source in enumerate(sources)}
+    tiles = {source: {} for source in sources}
+    for source in sources:
+        log.write(f"\n[{source.key}]\n")
+    with query.open("wb") as handle:
+        # Dispatch full-length queries first. Only the final tile of a core
+        # can be shorter, so stable sorting preserves its original hit order.
+        for source, name, offset, tile, _ in sorted(batch, key=lambda row: -len(row[3])):
+            tiles[source][name] = (offset, len(tile))
+            handle.write(f">{name} ci:i:{indices[source]}\n".encode("ascii"))
+            handle.write(tile + b"\n")
+    log.flush()
+    if sum(len(tile) for _, _, _, tile, _ in batch) < 2_000_000:
+        threads = min(threads, 4, len(batch))
+    command = [executable, *options, "-t", str(threads), "-y", str(library), str(query)]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     with subprocess.Popen(
         command,
@@ -180,16 +200,35 @@ def _map_core(executable, options, library, library_lengths, sequence, scratch, 
         creationflags=flags,
     ) as process:
         for line in process.stdout:
-            hit = parse_hit(line, tiles, library_lengths)
+            paf, tag, index = line.rpartition("\tci:i:")
+            if not tag:
+                raise RuntimeError("Expected a core ID in PAF output from minimap2 -y")
+            source = sources[int(index)]
+            hit = parse_hit(paf, tiles[source], library_lengths)
             if hit.end - hit.start >= min_atom_bp and hit.matches:
-                hits.append(hit)
+                hits[source].append(hit)
         if process.wait():
             raise RuntimeError(f"minimap2 failed (exit code {process.returncode}); see {log.name}")
-    return hits
+
+
+def _mapped_cores(records, executable, options, threads, library, lengths, query, log, min_atom_bp):
+    tiles = _query_tiles(records)
+    hits = defaultdict(list)
+    elapsed = defaultdict(float)
+    while batch := list(islice(tiles, _BATCH_TILES)):
+        start = perf_counter()
+        _map_batch(executable, options, threads, library, lengths, batch, hits, query, log, min_atom_bp)
+        # Elapsed mapping time is shared by all cores in a batch, not additive.
+        seconds = perf_counter() - start
+        for source in {row[0] for row in batch}:
+            elapsed[source] += seconds
+        for source, _, _, _, last in batch:
+            if last:
+                yield source, hits.pop(source, []), elapsed.pop(source)
 
 
 def atomize_sources(sources, library, library_meta, outdir, *, sensitivity="standard",
-                    min_atom_bp=150, threads=1, minimap2=None):
+                    min_atom_bp=150, threads=1, minimap2=None, sequence_cache=None):
     if sensitivity not in {"standard", "sensitive"} or min_atom_bp < 1 or threads < 1:
         raise ValueError("Invalid atomization sensitivity, minimum atom length or thread count")
     executable = resolve_minimap2(minimap2)
@@ -211,7 +250,7 @@ def atomize_sources(sources, library, library_meta, outdir, *, sensitivity="stan
     atomdir.mkdir(parents=True, exist_ok=True)
     for stale in atomdir.glob("*.atoms.tsv.gz"):
         stale.unlink(missing_ok=True)
-    options = ["-x", "asm20", "-c", "--eqx", "--secondary=yes", "-N", "20", "-t", str(threads),
+    options = ["-x", "asm20", "-c", "--eqx", "--secondary=yes", "-N", "20",
                "--q-occ-frac", "0"]
     if any(row["channel"] == "SAT" and int(row["length_bp"]) >= 4000 for row in metadata.values()):
         # Long tandem templates multiply target seed occurrences. Limit shared seeds
@@ -221,14 +260,13 @@ def atomize_sources(sources, library, library_meta, outdir, *, sensitivity="stan
         options.extend(["-k", "11", "-w", "5", "-m", "30", "-s", "40"])
     summary = []
     with TemporaryDirectory(prefix=".map-", dir=outdir) as directory, (outdir / "minimap2.log").open("w", encoding="utf-8") as log:
-        for source, sequence in load_sequences(sources):
+        records = load_sequences(sources, sequence_cache)
+        for source, hits, mapping_seconds in _mapped_cores(
+            records, executable, options, threads, library, library_lengths, Path(directory) / "query.fa", log, min_atom_bp,
+        ):
             start = perf_counter()
-            log.write(f"\n[{source.key}]\n")
-            log.flush()
-            hits = _map_core(executable, options, library, library_lengths, sequence, Path(directory), log,
-                             min_atom_bp)
-            mapping_seconds = perf_counter() - start
-            atoms, assigned, unassigned = assign_atoms(hits, metadata, len(sequence), min_atom_bp)
+            core_bp = source.end0 - source.start0
+            atoms, assigned, unassigned = assign_atoms(hits, metadata, core_bp, min_atom_bp)
             channels = defaultdict(int)
             for atom in atoms:
                 atom.update(sample=source.sample, chrom=source.chrom,
@@ -237,14 +275,15 @@ def atomize_sources(sources, library, library_meta, outdir, *, sensitivity="stan
             write_tsv(atomdir / f"{source.name}.atoms.tsv.gz", ATOM_FIELDS, atoms)
             summary.append({
                 "sample": source.sample, "chrom": source.chrom, "fasta_path": str(source.path),
-                "record": source.record, "start0": source.start0, "end0": source.end0, "core_bp": len(sequence),
-                "assigned_bp": assigned, "unassigned_bp": unassigned, "coverage": assigned / len(sequence),
+                "record": source.record, "start0": source.start0, "end0": source.end0, "core_bp": core_bp,
+                "assigned_bp": assigned, "unassigned_bp": unassigned, "coverage": assigned / core_bp,
                 "rep_bp": channels["REP"], "sat_bp": channels["SAT"],
-                "rep_fraction": channels["REP"] / len(sequence),
-                "sat_fraction": channels["SAT"] / len(sequence),
+                "rep_fraction": channels["REP"] / core_bp,
+                "sat_fraction": channels["SAT"] / core_bp,
                 "median_div_jc": float(np.median([atom["div_jc"] for atom in atoms])) if atoms else "",
                 "n_atoms": len(atoms), "n_alignments": len(hits), "mapping_seconds": mapping_seconds,
-                "seconds": perf_counter() - start,
+                "seconds": mapping_seconds + (perf_counter() - start),
+                "qc_status": "ok" if assigned else "zero_coverage",
             })
     write_tsv(outdir / "atomize_summary.tsv", SUMMARY_FIELDS, summary)
     return summary

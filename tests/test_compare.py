@@ -44,13 +44,27 @@ def test_no_false_turnover_from_two_percent_drift_and_no_cross_cluster_transport
     assert max(f.residual for f in flows.values()) < 1e-9
 
 
-def test_cost_at_or_above_threshold_is_unmatched():
+def test_match_at_cutoff_but_not_above_it():
     source = _states([0.2, 0.3], [0.0, 0.11], [1, 1])
     target = _states([0.4, 0.1], [0.05, 0.31], [1, 1])
     flow = exact_partial_flow(source, target)
-    assert flow.transported == 0
-    assert flow.creation == flow.destruction == 0.5
+    assert flow.transported == 0.2
+    assert flow.creation == flow.destruction == 0.3
     assert flow.value == flow.dual == 0.5
+    # Even a small positive excess must not be traded for more matched mass.
+    above = _states([0.4, 0.1], [0.05000000001, 0.31], [1, 1])
+    assert exact_partial_flow(source, above).transported == 0
+
+
+def test_equal_cost_alternating_paths_maximize_transport():
+    # Costs [[.5, 1.5], [.25, .75]]: .25 plus two unmatched penalties
+    # ties .5 + .75, without any individual arc at the cutoff.
+    for x in ([0, .0375], [.0375, 0]):
+        for y in ([.025, .075], [.075, .025]):
+            flow = exact_partial_flow(_states([1, 1], x, [1, 1]), _states([1, 1], y, [1, 1]))
+            assert flow.transported == 2 and flow.creation == flow.destruction == 0
+            assert flow.value == pytest.approx(1.25)
+            assert max(flow.residual, flow.gap) < 1e-9
 
 
 def test_compare_outputs_symmetric_distances_and_gene_order(tmp_path):
@@ -137,3 +151,56 @@ def test_compare_ignores_stale_atom_files(tmp_path):
     outdir = tmp_path / "compare_clean"
     compare_atoms(atomize, outdir)
     assert (outdir / "pairwise_distances.tsv").is_file()
+
+
+def test_histogram_exact_invariance_to_splitting_and_reordering():
+    from centatom.compare import _histograms, _weighted_edges, pdist
+
+    def result(a):
+        rows = [{"c": a}, {"c": [(180, .04, 1), (900, .05, .7), (130, .15, .5)]}]
+        edges = _weighted_edges(rows, 9)
+        hist = _histograms(rows, edges)
+        unit = hist / hist.sum(1, keepdims=True)
+        return edges, pdist(hist, metric="cityblock"), pdist(unit, metric="cityblock")
+
+    baseline = result([(1111, .04, 1), (725, .01, .8)])
+    split = [(41, .04, 1), (725, .01, .8), (35, .04, 1), (1035, .04, 1)]
+    for order in (split, split[::-1]):
+        for a, b in zip(baseline, result(order)):
+            np.testing.assert_array_equal(a, b)
+
+
+def test_zero_coverage_channels_and_homologous_scope(tmp_path):
+    from centatom.io_utils import read_tsv, write_tsv
+
+    atoms = tmp_path / "atoms"
+    atoms.mkdir()
+    summary = []
+    for sample, chrom, sat, rep in (("A", "1", 600, 400), ("B", "1", 200, 500), ("C", "1", 0, 0),
+                                    ("D", "1", 0, 0), ("A", "2", 300, 0)):
+        summary.append(dict(sample=sample, chrom=chrom, assigned_bp=sat+rep))
+        rows = [dict(sample=sample, chrom=chrom, bp=bp, channel=ch, cluster=ch, div_jc=.01, integrity=1)
+                for ch, bp in (("SAT", sat), ("REP", rep)) if bp]
+        write_tsv(atoms / f"{sample}_{chrom}.atoms.tsv.gz",
+                  ("sample", "chrom", "bp", "channel", "cluster", "div_jc", "integrity"), rows)
+    write_tsv(tmp_path / "atomize_summary.tsv", list(summary[0]), summary)
+    gold = tmp_path / "gold.npz"
+    np.savez(gold, samples=list("ABCD"), chromosomes=["1"], D_gene_chr=np.zeros((1, 4, 4)))
+    out = tmp_path / "result"
+    stats = compare_atoms(tmp_path, out, homologous_only=True, gene_dist=gold, reference_samples="A")
+    assert stats["pairs"] == 6
+    assert all(row["chrom_a"] == row["chrom_b"] for row in read_tsv(out / "pairwise_distances.tsv"))
+    with np.load(out / "distance_matrices.npz") as mat:
+        assert np.isnan(mat[METHODS[1]][2:4]).all()
+        assert np.isnan(mat[METHODS[2]][:4, 4]).all()
+    for tree in (out / "trees").glob("*.nwk"):
+        assert "C/1" not in tree.read_text() and "D/1" not in tree.read_text()
+        assert len(tree.read_text().splitlines()) == 2
+    assert {r["n_samples"] for r in read_tsv(out / "mantel_vs_gene.tsv")} == {"2"}
+    rows = read_tsv(out / "turnover_by_sample.tsv")
+    assert rows[2]["qc_status"] == "zero_coverage"
+    for prefix, sat, rep in (("Source", 600, 400), ("Target", 200, 500)):
+        assert float(rows[1][prefix + "_SAT_Mb"]) == sat / 1e6
+        assert float(rows[1][prefix + "_REP_Mb"]) == rep / 1e6
+        assert rows[1][prefix + "_TE_Mb"] == rows[1][prefix + "_Assigned_Mb"]
+        assert float(rows[1][prefix + "_Assigned_Mb"]) == pytest.approx((sat + rep) / 1e6)

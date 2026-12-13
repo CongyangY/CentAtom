@@ -44,10 +44,14 @@ def _refine_options(parser):
                         help="exclude terminal windows from satellite calls on sequences of at least 2 Mb")
 
 
-def _library_options(parser):
-    parser.add_argument("--chunk-bp", type=int, default=5000)
+def _period_options(parser):
     parser.add_argument("--min-period", type=int, default=80)
     parser.add_argument("--max-period", type=int, default=2000)
+
+
+def _library_options(parser):
+    parser.add_argument("--chunk-bp", type=int, default=5000)
+    _period_options(parser)
     parser.add_argument("--annotate-lib", type=Path, help="optional reference FASTA for post-clustering family labels")
     parser.add_argument("--annotation-table", type=Path, help="optional two-column accession/family mapping")
 
@@ -66,6 +70,8 @@ def _compare_options(parser):
     parser.add_argument("--reference-samples", help="comma-separated sample IDs")
     parser.add_argument("--gene-dist", type=Path, help="independent gene-distance NPZ")
     parser.add_argument("--div-bins", type=int, default=20)
+    parser.add_argument("--compare-scope", choices=("all", "homologous"), default="all",
+                        help="restrict pairwise flow, trees and Mantel tests to matching chromosomes")
 
 
 def _parser():
@@ -77,6 +83,7 @@ def _parser():
     refine = sub.add_parser("refine", help="refine a repeat-rich core from FASTA or candidate regions")
     _sources(refine, bed=True)
     _refine_options(refine)
+    _period_options(refine)
     refine.add_argument("--threads", type=_threads, default=1)
     build = sub.add_parser("build-lib", help="discover dispersed repeats and tandem satellite monomers")
     _sources(build)
@@ -92,6 +99,7 @@ def _parser():
     compare.add_argument("--atomize-dir", type=Path, required=True)
     _compare_options(compare)
     plot = sub.add_parser("plot", help="render publication-grade figures (PNG/PDF/SVG) with single-genome vs pangenome guardrails")
+    plot.add_argument("--threads", type=_threads, default=1)
     plot.add_argument("--atomize-dir", type=Path, required=True)
     plot.add_argument("--compare-dir", type=Path, required=True)
     plot.add_argument("--refine-dir", type=Path)
@@ -136,8 +144,15 @@ def _input_sources(args):
     return fasta_sources(args.fasta, bed)
 
 
-def _refine(args, sources, outdir):
+def _refine(args, sources, outdir, sequence_cache=None):
+    from .io_utils import portrait_keys
     from .refine import refine_sources
+
+    portraits = set()
+    if sequence_cache is not None and not args.no_locus_portraits:
+        selected = args.portrait_chromosomes or args.plot_chromosomes
+        chroms = {c.strip() for c in selected.split(",") if c.strip()} if selected else set()
+        portraits.update(portrait_keys((s.sample, s.chrom) for s in sources if not chroms or s.chrom in chroms))
 
     return refine_sources(sources, outdir, window_bp=args.window_bp, smooth_bp=args.smooth_bp,
                           threshold_frac=args.threshold_frac, method=args.method,
@@ -145,34 +160,41 @@ def _refine(args, sources, outdir):
                           threads=args.threads, refine_mode=args.refine_mode, telomere_guard_bp=args.telomere_guard_bp,
                           coarse_locator=args.coarse_locator, coarse_trigger_bp=args.coarse_trigger_bp,
                           coarse_bed=args.coarse_bed, coarse_flank_bp=args.coarse_flank_bp,
-                          top_candidates=args.top_candidates)
+                          top_candidates=args.top_candidates, min_period=args.min_period, max_period=args.max_period,
+                          sequence_cache=sequence_cache, portrait_loci=portraits)
 
 
-def _build(args, sources, outdir):
+def _build(args, sources, outdir, sequence_cache=None):
     from .io_utils import load_sequences
     from .library import build_library
 
-    return build_library(((src.name, seq) for src, seq in load_sequences(sources)), outdir,
-                         chunk_bp=args.chunk_bp, min_period=args.min_period, max_period=args.max_period,
-                         annotate_lib=args.annotate_lib, annotation_table=args.annotation_table,
-                         minimap2=args.minimap2, threads=args.threads)
+    selected = [s for s in sources if s.qc_status != "no_signal"]
+    stats = build_library(((src.name, seq) for src, seq in load_sequences(selected, sequence_cache)), outdir,
+                          chunk_bp=args.chunk_bp, min_period=args.min_period, max_period=args.max_period,
+                          annotate_lib=args.annotate_lib, annotation_table=args.annotation_table,
+                          minimap2=args.minimap2, threads=args.threads)
+    if stats.get("qc_status") == "no_signal":
+        print("no_signal: no informative cores for library discovery", file=sys.stderr)
+    return stats
 
 
-def _atomize(args, sources, path, meta, outdir, sensitivity):
+def _atomize(args, sources, path, meta, outdir, sensitivity, sequence_cache=None):
     from .atomize import atomize_sources
 
     return atomize_sources(sources, path, meta, outdir, sensitivity=sensitivity,
-                           min_atom_bp=args.min_atom_bp, threads=args.threads, minimap2=args.minimap2)
+                           min_atom_bp=args.min_atom_bp, threads=args.threads, minimap2=args.minimap2,
+                           sequence_cache=sequence_cache)
 
 
 def _compare(args, atomize_dir, outdir):
     from .compare import compare_atoms
 
     return compare_atoms(atomize_dir, outdir, reference_samples=args.reference_samples,
-                         gene_dist=args.gene_dist, div_bins=args.div_bins)
+                         gene_dist=args.gene_dist, div_bins=args.div_bins,
+                         homologous_only=args.compare_scope == "homologous")
 
 
-def _plot(args, atomize_dir, compare_dir, outdir, refine_dir):
+def _plot(args, atomize_dir, compare_dir, outdir, refine_dir, sequence_cache=None):
     from .plot import plot_results
 
     return plot_results(
@@ -185,6 +207,7 @@ def _plot(args, atomize_dir, compare_dir, outdir, refine_dir):
         formats=args.figure_formats,
         locus_portraits=not args.no_locus_portraits,
         portrait_chromosomes=args.portrait_chromosomes,
+        threads=args.threads, sequence_cache=sequence_cache,
     )
 
 
@@ -239,8 +262,9 @@ def _run_pipeline(args):
         return result
 
     refine_dir = None if args.no_refine else out / "refine"
+    sequence_cache = {} if refine_dir is not None else None
     if refine_dir is not None:
-        sources = stage("refine", _refine, args, sources, refine_dir)
+        sources = stage("refine", _refine, args, sources, refine_dir, sequence_cache)
     build_sources = sources
     if args.library_records:
         keys = set(args.library_records.split(","))
@@ -248,24 +272,30 @@ def _run_pipeline(args):
         if unmatched:
             raise ValueError(f"Library records missing from inputs: {', '.join(sorted(unmatched))}")
         build_sources = [src for src in sources if src.key in keys]
-    fields = ("sample", "chrom", "fasta_path", "record", "start0", "end0")
+    fields = ("sample", "chrom", "fasta_path", "record", "start0", "end0", "qc_status")
     write_tsv(out / "core_manifest.tsv", fields, (
         dict(sample=src.sample, chrom=src.chrom, fasta_path=src.path, record=src.record,
-             start0=src.start0, end0=src.end0) for src in sources
+             start0=src.start0, end0=src.end0, qc_status=src.qc_status) for src in sources
     ))
     lib = out / "build-lib"
-    stage("build-lib", _build, args, build_sources, lib)
-    fasta, meta = lib / "centatom_lib.fa", lib / "centatom_lib_meta.tsv"
-    if args.also_standard:
-        stage("atomize_standard", _atomize, args, sources, fasta, meta, out / "atomize_standard", "standard")
-    atomdir = out / "atomize"
-    stage(f"atomize_{args.sensitivity}", _atomize, args, sources, fasta, meta, atomdir, args.sensitivity)
-    stage("compare", _compare, args, atomdir, out / "compare")
-    stage("plot", _plot, args, atomdir, out / "compare", out / "plot", refine_dir)
+    stats = stage("build-lib", _build, args, build_sources, lib, sequence_cache)
+    built = set(stats["build_cores"])
+    no_signal = stats.get("qc_status") == "no_signal"
+    if not no_signal:
+        fasta, meta = lib / "centatom_lib.fa", lib / "centatom_lib_meta.tsv"
+        if args.also_standard:
+            stage("atomize_standard", _atomize, args, sources, fasta, meta, out / "atomize_standard", "standard",
+                  sequence_cache)
+        atomdir = out / "atomize"
+        stage(f"atomize_{args.sensitivity}", _atomize, args, sources, fasta, meta, atomdir, args.sensitivity,
+              sequence_cache)
+        stage("compare", _compare, args, atomdir, out / "compare")
+        stage("plot", _plot, args, atomdir, out / "compare", out / "plot", refine_dir, sequence_cache)
     manifest.write_text(json.dumps({
         "version": __version__, "parameters": vars(args), "stage_seconds": times,
         "total_seconds": perf_counter() - started,
-        "n_cores": len(sources), "library_records": [src.key for src in build_sources],
+        "n_cores": len(sources), "library_records": [src.key for src in build_sources if src.name in built],
+        **({"qc_status": "no_signal"} if no_signal else {}),
     }, indent=2, default=str) + "\n", encoding="utf-8")
 
 

@@ -579,7 +579,7 @@ def _compute_selfsim_upper_b64(seq: bytes, n_bins: int = 240) -> tuple[float, in
     return round(vmax, 2), win_kb, b64
 
 
-def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsim_bins: int = 240) -> dict:
+def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsim_bins: int = 240, sequence_cache=None) -> dict:
     """Compute and cache per-locus 240x240 TF-IDF self-similarity matrices + 1-bp monomer spectra once per run."""
     cache_path = outdir / "refine" / "studio_locus_cache.json"
     expected_keys = [f"{r['sample']}/{r['chrom']}" for r in refine_rows[:24]]
@@ -628,7 +628,7 @@ def _ensure_locus_sequence_cache(outdir: Path, refine_rows: list[dict], n_selfsi
     pooled_counts = np.zeros(351, dtype=np.float64)
     if win_sources:
         try:
-            for src, win_seq in load_sequences(win_sources):
+            for src, win_seq in load_sequences(win_sources, sequence_cache):
                 key_str = f"{src.sample}/{src.chrom}"
                 w0, w1, c0, c1 = meta_by_key[key_str]
                 vmax_s, win_kb, b64_s = _compute_selfsim_upper_b64(win_seq, n_bins=n_selfsim_bins)
@@ -833,7 +833,7 @@ def _compress_barcode_segments(
     return merged
 
 
-def _compute_core_synteny_links(core_manifest_path: Path, ordered_keys: list[tuple[str, str]], n_bins: int = 24):
+def _compute_core_synteny_links(core_manifest_path: Path, ordered_keys: list[tuple[str, str]], n_bins: int = 24, sequence_cache=None):
     """Compute exact TF-IDF k-mer collinear & inverted synteny blocks between adjacent ordered cores."""
     if not core_manifest_path.is_file() or len(ordered_keys) < 2:
         return []
@@ -841,7 +841,7 @@ def _compute_core_synteny_links(core_manifest_path: Path, ordered_keys: list[tup
         sources = manifest_sources(core_manifest_path)
         wanted = set(ordered_keys[:8])
         filtered_sources = [s for s in sources if (s.sample, s.chrom) in wanted]
-        seq_map = {(src.sample, src.chrom): seq for src, seq in load_sequences(filtered_sources)}
+        seq_map = {(src.sample, src.chrom): seq for src, seq in load_sequences(filtered_sources, sequence_cache)}
     except Exception:
         return []
 
@@ -1157,7 +1157,7 @@ def _collect_cli_figures(plot_dir: Path, summary_rows: list[dict], multi_sample:
     return result
 
 
-def build_studio_payload(outdir: Path) -> dict:
+def build_studio_payload(outdir: Path, *, sequence_cache=None) -> dict:
     """Read a completed (or partial) CentAtom run directory and return structured data for all interactive plots."""
     outdir = Path(outdir)
     refine_dir = outdir / "refine"
@@ -1192,7 +1192,7 @@ def build_studio_payload(outdir: Path) -> dict:
         sat_pct = round(_safe_float(row.get("sat_fraction"), 0.0) * 100.0, 1)
         rep_pct = round(_safe_float(row.get("rep_fraction"), 0.0) * 100.0, 1)
         branch = ref_r.get("selected_mode") or ("satellite" if sat_pct >= rep_pct else "te")
-        med_djc = _safe_float(row.get("median_div_jc"), 0.0)
+        med_djc = row.get("median_div_jc")
         table_rows.append({
             "sample": row["sample"],
             "chrom": row["chrom"],
@@ -1205,7 +1205,7 @@ def build_studio_payload(outdir: Path) -> dict:
             "branch": branch,
             "sat_pct": sat_pct,
             "rep_pct": rep_pct,
-            "median_div_jc": round(med_djc, 4),
+            "median_div_jc": round(float(med_djc), 4) if med_djc else "",
         })
 
     if atom_summary and table_rows:
@@ -1215,7 +1215,7 @@ def build_studio_payload(outdir: Path) -> dict:
             pass
 
     # Sequence-derived cache (240x240 TF-IDF self-similarity matrices + 1-bp monomer spectra)
-    seq_cache = _ensure_locus_sequence_cache(outdir, refine_rows, n_selfsim_bins=240)
+    seq_cache = _ensure_locus_sequence_cache(outdir, refine_rows, n_selfsim_bins=240, sequence_cache=sequence_cache)
     cached_loci = seq_cache.get("loci", {})
 
     # 2. Figure 1: Dual-Signal Whole-Chromosome Scan (Manuscript Fig. 1B, C fine resolution)
@@ -1597,7 +1597,7 @@ def build_studio_payload(outdir: Path) -> dict:
     mass_unit = div_hist_all["unit"]
     use_kb = mass_unit == "kb"
     ordered_keys = [(r["sample"], r["chrom"]) for r in atom_summary]
-    synteny_ribbons = _compute_core_synteny_links(outdir / "core_manifest.tsv", ordered_keys)
+    synteny_ribbons = _compute_core_synteny_links(outdir / "core_manifest.tsv", ordered_keys, sequence_cache=sequence_cache)
 
     synteny_groups = []
     by_homolog: dict[str, list[tuple[dict, dict]]] = defaultdict(list)
@@ -1626,7 +1626,7 @@ def build_studio_payload(outdir: Path) -> dict:
                     "label": ch_name,
                     "max_core_mb": round(h_max_bp / 1e6, 3),
                     "tracks": h_tracks,
-                    "ribbons": _compute_core_synteny_links(outdir / "core_manifest.tsv", h_keys),
+                    "ribbons": _compute_core_synteny_links(outdir / "core_manifest.tsv", h_keys, sequence_cache=sequence_cache),
                 })
 
     turnover_rows = []
