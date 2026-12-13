@@ -691,6 +691,16 @@ def _spatial_figure(cores, core_extents, refine_dir, truth_bed, output):
             if key in cores:
                 profiles[key].append(row)
     truth = _bed_intervals(truth_bed)
+    keys = list(cores)
+    for start in range(0, len(keys), 24):
+        page = {key: cores[key] for key in keys[start:start + 24]}
+        stem = "fig4_spatial_refinement"
+        if len(keys) > 24:
+            stem += f"_p{start // 24 + 1}"
+        _spatial_page(page, core_extents, summary, profiles, truth, truth_bed, output, stem)
+
+
+def _spatial_page(cores, core_extents, summary, profiles, truth, truth_bed, output, stem):
     ncols = min(len(cores), 4 if len(cores) > 9 else 3)
     nrows = (len(cores) + ncols - 1) // ncols
     height = 2.34 * nrows + 2.43
@@ -744,7 +754,7 @@ def _spatial_figure(cores, core_extents, refine_dir, truth_bed, output):
         mode = ref.get("selected_mode") if ref is not None and ref.get("method") != "threshold" else None
         low, high = _plot_signal(ax, scoring, mode) if scoring else (0, 1)
         scale_range = high - low or 1
-        title = _panel(panel, _label(key, cores)) + (f"  [{mode}]" if mode else "")
+        title = _panel(panel, _label(key, core_extents)) + (f"  [{mode}]" if mode else "")
         ax.set_title(title, loc="left", pad=4)
         if ref is not None:
             call = int(ref["refined_start0"]), int(ref["refined_end0"])
@@ -788,7 +798,7 @@ def _spatial_figure(cores, core_extents, refine_dir, truth_bed, output):
         modes = {row.get("selected_mode", "te") for row in summary.values() if row.get("method") != "threshold"}
         satellite_only = modes == {"satellite"} and all(r.get("method") != "threshold" for r in summary.values())
         fig.supylabel("15-mer redundancy" if satellite_only else "15-mer window score", x=0.015)
-    _save(fig, output, "fig4_spatial_refinement")
+    _save(fig, output, stem)
 
 
 def _center_edge(weighted_div, mass):
@@ -1011,6 +1021,7 @@ def plot_results(
     portrait_chromosomes=None,
     threads=1,
     sequence_cache=None,
+    gui_preview: bool = False,
 ):
     """Render publication-grade CentAtom figures with mode-aware and data-availability guardrails."""
     from . import plot_manuscript
@@ -1024,6 +1035,7 @@ def plot_results(
     if threads < 1:
         raise ValueError("Plot requires at least one worker")
     fmt_tuple = _normalize_formats(formats)
+    preview = gui_preview and fmt_tuple == ("png",)
     output = Path(outdir)
     output.mkdir(parents=True, exist_ok=True)
     atomize_path = Path(atomize_dir)
@@ -1057,16 +1069,21 @@ def plot_results(
     _OUTPUT_FORMATS = fmt_tuple
     plot_manuscript._OUTPUT_FORMATS = fmt_tuple
     try:
-        with plt.rc_context(_STYLE):
-            _age_figure(cores, cluster_labels, output)
-            if multi_sample:
-                _distance_figure(compare_dir, output, chromosomes)
-                _flux_figure(compare_dir, output, cores, cluster_labels)
-            _spatial_figure(cores, core_extents, refine_dir, truth_bed, output)
-            _gradient_figure(cores, core_extents, output)
+        if preview:
+            _recent_summary(cores, cluster_labels, output)
+            _gradient_data(cores, core_extents, output)
+        else:
+            with plt.rc_context(_STYLE):
+                _age_figure(cores, cluster_labels, output)
+                if multi_sample:
+                    _distance_figure(compare_dir, output, chromosomes)
+                    _flux_figure(compare_dir, output, cores, cluster_labels)
+                _spatial_figure(cores, core_extents, refine_dir, truth_bed, output)
+                _gradient_figure(cores, core_extents, output)
 
         if any(cores.values()):
-            render_repeat_architecture_figure(cores, core_extents, cluster_labels, truth_intervals, output)
+            if not preview:
+                render_repeat_architecture_figure(cores, core_extents, cluster_labels, truth_intervals, output)
             render_monomer_periodicity_if_present(cores, atomize_path, output)
             if locus_portraits:
                 p_cores = {k: v for k, v in cores.items() if k[1] in portrait_chrom_set} if portrait_chrom_set else cores
@@ -1084,5 +1101,6 @@ def plot_results(
         _OUTPUT_FORMATS = prev_plot_formats
         plot_manuscript._OUTPUT_FORMATS = prev_ms_formats
 
-    (output / "FIGURE_GUIDE.md").write_text(_FIGURE_GUIDE, encoding="utf-8")
+    if not preview:
+        (output / "FIGURE_GUIDE.md").write_text(_FIGURE_GUIDE, encoding="utf-8")
     return output

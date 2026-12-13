@@ -16,12 +16,14 @@ force-stitching unsupported panels):
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 import math
 import multiprocessing
 import os
 from pathlib import Path
+import sys
 
 import matplotlib
 
@@ -445,6 +447,7 @@ def render_monomer_periodicity_if_present(
     atomize_dir: Path,
     output: Path,
     max_lag: int = 400,
+    *, formats=None,
 ) -> None:
     """Emit monomer periodicity spectrum ONLY when tandem satellites represent >=10% of assigned bp."""
     sat_bp = sum(bp for atoms in cores.values() for _, _, bp, _, _, ch in atoms if ch == "SAT")
@@ -512,7 +515,7 @@ def render_monomer_periodicity_if_present(
         ax.set_ylabel("Normalized spacing density")
         ax.set_title("Tandem satellite monomer periodicity spectrum", loc="left", pad=6)
         _despine(ax)
-        _save_pub(fig, output / "fig6b_monomer_periodicity")
+        _save_pub(fig, output / "fig6b_monomer_periodicity", formats)
 
 
 # ==============================================================================
@@ -537,12 +540,18 @@ def render_locus_portraits_if_sequences_present(
     max_portraits: int = 12,
     threads: int = 1,
     sequence_cache=None,
+    *, locus_key=None, formats=None,
 ) -> None:
     locus_meta = _collect_locus_meta(atomize_dir, refine_dir, core_extents)
     if not locus_meta:
         return
 
-    avail_keys = portrait_keys(locus_meta.keys() & cores.keys(), max_portraits)
+    # Keep the full cohort for the colour scale even when exporting one locus.
+    available = locus_meta.keys() & cores.keys()
+    if locus_key is None:
+        avail_keys = portrait_keys(available, max_portraits)
+    else:
+        avail_keys = [locus_key] if locus_key in available else []
     if not avail_keys:
         return
 
@@ -579,8 +588,10 @@ def render_locus_portraits_if_sequences_present(
             yield (src, win_seq, core_extents[key], cores[key], locus_meta[key]["mode"],
                    fine_by_key[key], coarse_by_key[key])
 
-    common = cmap, cluster_labels, truth_intervals, portraits_dir, _OUTPUT_FORMATS
-    if threads == 1 or len(sources) < 4:
+    common = cmap, cluster_labels, truth_intervals, portraits_dir, formats or _OUTPUT_FORMATS, locus_key is None
+    # Single-file PyInstaller Windows engines unpack _MEIPASS per spawned process;
+    # keep frozen portable builds in-process to avoid multi-worker extraction overhead.
+    if threads == 1 or len(sources) < 4 or getattr(sys, "frozen", False):
         _render_portraits(jobs(), *common)
     else:
         # Keep each worker's Matplotlib state private. Send only one cropped
@@ -602,7 +613,9 @@ def _triangle_cells(edges, similarity, vmin):
     return vertices, values[keep]
 
 
-def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_dir, formats):
+def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_dir, formats, rasterize_dense=True):
+    # Batch CLI plots retain their compact dense layers. Individual Studio
+    # exports keep every triangle cell, colour-bar patch and scatter point editable.
     for src, win_seq, (c0, c1), atoms, mode_str, fine_rows, coarse_rows in records:
         w0, w1 = src.start0, src.end0
         seq_len = len(win_seq)
@@ -666,7 +679,7 @@ def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_
             norm_s = Normalize(vmin=vmin, vmax=vmax, clip=True)
             pc = PolyCollection(
                 polys, array=vals, cmap=_SIM_CMAP, norm=norm_s,
-                edgecolors="none", antialiased=False, rasterized=True,
+                edgecolors="none", antialiased=False, rasterized=rasterize_dense,
             )
             ax_tri.add_collection(pc)
             ax_tri.plot([w0_mb, 0.5 * (w0_mb + w1_mb), w1_mb], [0.0, 0.5 * L_mb, 0.0], color="#334155", lw=0.55)
@@ -691,6 +704,8 @@ def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_
 
             cax = ax_tri.inset_axes([0.75, 0.76, 0.21, 0.085])
             cb = fig.colorbar(pc, cax=cax, orientation="horizontal")
+            if not rasterize_dense:
+                cb.solids.set_rasterized(False)
             cb.outline.set_linewidth(0.5)
             cb.ax.tick_params(labelsize=6.6, length=2.0, width=0.5)
             cb.set_ticks([round(vmin, 2), round(0.5 * (vmin + vmax), 2), round(vmax, 2)])
@@ -768,7 +783,7 @@ def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_
                 bps = np.array([max(1.0, float(a[2])) for a in atoms])
                 cols = [_atom_color(a[4], a[5], cmap) for a in atoms]
                 sizes = np.clip(bps / 900.0, 1.8, 15.0)
-                ax_djc.scatter(mids, djcs, s=sizes, c=cols, alpha=0.45, edgecolors="none", rasterized=True, zorder=2)
+                ax_djc.scatter(mids, djcs, s=sizes, c=cols, alpha=0.45, edgecolors="none", rasterized=rasterize_dense, zorder=2)
 
                 c_span_mb = max(1e-4, c_r - c_l)
                 grid_x = np.linspace(c_l + 0.02 * c_span_mb, c_r - 0.02 * c_span_mb, 60)
@@ -830,6 +845,18 @@ def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_
 # 4. Manuscript Fig. 4A-C / Fig. 5A-C: Pan-Centromere Tree, Synteny & dJC Spectra
 #    (STRICTLY multi-sample homologous chromosomes with accessible FASTAs!)
 # ==============================================================================
+# Physical spectra share 20 intervals of width 0.005 and a separate >=0.10 bin.
+DJC_UPPER_EDGES = tuple(i / 200 for i in range(1, 21))
+
+
+def divergence_stacks(records, n_layers):
+    """Sum integer bp before unit conversion, including the rightmost overflow stack."""
+    stacks = np.zeros((n_layers, len(DJC_UPPER_EDGES) + 1), dtype=np.int64)
+    for bp, div, layer in records:
+        stacks[layer, bisect_right(DJC_UPPER_EDGES, div)] += bp
+    return stacks
+
+
 def render_pangenome_synteny_if_applicable(
     cores: dict,
     core_extents: dict,
@@ -839,6 +866,7 @@ def render_pangenome_synteny_if_applicable(
     refine_dir: Path | None,
     output: Path,
     sequence_cache=None,
+    *, only_chrom=None, formats=None,
 ) -> None:
     samples_set = {s for s, _ in cores}
     if len(samples_set) < 2:
@@ -852,7 +880,7 @@ def render_pangenome_synteny_if_applicable(
 
     by_chrom: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for key in cores:
-        if key in locus_meta and cores[key]:
+        if (only_chrom is None or key[1] == only_chrom) and key in locus_meta and cores[key]:
             by_chrom[key[1]].append(key)
 
     eligible_chroms = [ch for ch, ks in sorted(by_chrom.items()) if len({s for s, _ in ks}) >= 2]
@@ -967,24 +995,19 @@ def render_pangenome_synteny_if_applicable(
                     chr_cls_ch[cls] = chn
             top_cls = [c for c, _ in chr_cls_bp.most_common(4)]
 
+            slots = {cls: i for i, cls in enumerate(top_cls)}
+            row_stacks = {
+                key: divergence_stacks(((bp, div, slots.get(cls, -1)) for _, _, bp, div, cls, _ in cores[key]),
+                                       len(top_cls) + 1) / unit_div
+                for key in leaf_order
+            }
+            global_max_bin = max(1e-4, max(st.sum(axis=0).max() for st in row_stacks.values()))
+            overflow = any(st[:, -1].any() for st in row_stacks.values())
             d_edges = np.linspace(0.0, 0.10, 21)
+            if overflow:
+                d_edges = np.r_[d_edges, 0.105]
             bin_centers = 0.5 * (d_edges[:-1] + d_edges[1:])
             bin_w = 0.0044
-            row_stacks = {}
-            global_max_bin = 1e-4
-            for key in leaf_order:
-                stacks = [np.zeros(20) for _ in range(len(top_cls) + 1)]
-                for _, _, bp, div, cls, _ in cores[key]:
-                    if div >= 0.10:
-                        continue
-                    bi = min(19, max(0, int(div / 0.005)))
-                    mass_u = bp / unit_div
-                    if cls in top_cls:
-                        stacks[top_cls.index(cls)][bi] += mass_u
-                    else:
-                        stacks[-1][bi] += mass_u
-                row_stacks[key] = stacks
-                global_max_bin = max(global_max_bin, float(sum(stacks).max()))
 
             for idx, key in enumerate(leaf_order):
                 yc = y_leaves[idx]
@@ -1009,15 +1032,17 @@ def render_pangenome_synteny_if_applicable(
                 # Panel C: Unnormalized physical Mb/kb stacked dJC bars
                 scale_h = 6.6 / global_max_bin
                 y_base = yc - track_h / 2
-                cum_h = np.zeros(20)
+                cum_h = np.zeros(len(bin_centers))
                 stack_cols = [_atom_color(c, chr_cls_ch[c], cmap) for c in top_cls] + [_OTHER_REP_COL]
                 for st_arr, scol in zip(row_stacks[key], stack_cols):
-                    h_sc = st_arr * scale_h
+                    h_sc = st_arr[:len(bin_centers)] * scale_h
                     ax_mb.bar(bin_centers, h_sc, width=bin_w, bottom=y_base + cum_h, color=scol, edgecolor="none", zorder=2)
                     cum_h += h_sc
-                ax_mb.plot([0.0, 0.10], [y_base, y_base], color="#CBD5E1", lw=0.35, zorder=1)
+                ax_mb.plot([0.0, d_edges[-1]], [y_base, y_base], color="#CBD5E1", lw=0.35, zorder=1)
                 tot_u = sum(a[2] for a in cores[key]) / unit_div
                 tot_txt = f"{int(round(tot_u))} kb" if use_kb else f"{tot_u:.2f} Mb"
+                if overflow:
+                    tot_txt = f"{tot_u} {unit_lbl}"
                 ax_mb.text(0.099, y_base + 3.5, tot_txt, ha="right", va="center", fontsize=6.1, color="#1E293B")
 
             # Reciprocal-best TF-IDF synteny & inversion Bézier ribbons between adjacent rows
@@ -1081,8 +1106,11 @@ def render_pangenome_synteny_if_applicable(
             )
 
             ax_mb.axvline(0.03, color="#475569", lw=0.55, ls="--", zorder=4)
-            ax_mb.set_xlim(0.0, 0.102)
-            ax_mb.set_xticks([0.00, 0.03, 0.06, 0.09])
+            ax_mb.set_xlim(0.0, d_edges[-1] + 0.002)
+            if overflow:
+                ax_mb.set_xticks([0.00, 0.03, 0.06, bin_centers[-1]], ["0.00", "0.03", "0.06", "≥0.10"])
+            else:
+                ax_mb.set_xticks([0.00, 0.03, 0.06, 0.09])
             ax_mb.set_ylim(0.0, n_acc * 10.0 + 3.0)
             ax_mb.set_yticks([])
             ax_mb.set_xlabel(f"dJC (unnormalized {unit_lbl})", fontsize=7.0)
@@ -1091,4 +1119,4 @@ def render_pangenome_synteny_if_applicable(
             _panel_badge(ax_mb, "C", x=0.0, y=1.02)
 
             safe_chr = f"synteny_{chrom}".replace("/", "_")
-            _save_pub(fig, syn_dir / safe_chr)
+            _save_pub(fig, syn_dir / safe_chr, formats)

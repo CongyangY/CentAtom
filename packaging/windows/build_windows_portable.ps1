@@ -170,7 +170,13 @@ try {
             }
         }
         if (-not $Done) { throw "GUI cross-species smoke test timed out!" }
-        Write-Host "GUI live cross-species /api/run -> 100% verified cleanly on slim single-file engine!"
+        $Pl = Invoke-RestMethod -Uri "http://127.0.0.1:$GuiPort/api/payload" -Method Get -TimeoutSec 5
+        if (-not $Pl.payload -or $Pl.payload.n_cores -lt 2) { throw "GUI /api/payload failed to return cores!" }
+        $FirstPortrait = $Pl.payload.cli_figures.portraits[0].stem
+        $SvgUri = "http://127.0.0.1:$GuiPort/api/figure_file?path=" + [Uri]::EscapeDataString($FirstPortrait) + "&fmt=svg"
+        $SvgRes = Invoke-WebRequest -Uri $SvgUri -Method Get -TimeoutSec 15 -UseBasicParsing
+        if ($SvgRes.StatusCode -ne 200 -or $SvgRes.Content -notmatch "<svg") { throw "On-demand vector SVG export failed!" }
+        Write-Host "GUI live cross-species /api/run, /api/payload, and on-demand vector SVG verified cleanly!"
     }
     finally {
         if ($GuiProc -and -not $GuiProc.HasExited) {
@@ -178,6 +184,16 @@ try {
             $GuiProc.WaitForExit()
         }
     }
+
+    # Verify TE boundary refinement (_fine_edge sparse CSR mean) on the SciPy-free engine
+    $TeFa = Join-Path $BuildTemp "te-smoke.fa"
+    $TeOut = Join-Path $BuildTemp "te-refine"
+    python -c "import numpy as np, pathlib; rng = np.random.default_rng(7); b = np.array(list('ACGT')); flkL = ''.join(b[rng.integers(0, 4, 800000)]); flkR = ''.join(b[rng.integers(0, 4, 800000)]); u1 = b[rng.integers(0, 4, 5000)]; u2 = b[rng.integers(0, 4, 5000)]; blks = []; [blks.append(''.join(np.where(rng.random(5000)<0.03, b[rng.integers(0,4,5000)], u1 if i%2==0 else u2))) for i in range(240)]; seq = flkL + ''.join(blks) + flkR; pathlib.Path(r'$TeFa').write_text('>te_chr\n' + seq + '\n', encoding='utf-8')"
+    & $CliExe refine --fasta $TeFa --outdir $TeOut --refine-mode te --threads 2
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $TeOut "refined_centromeres.bed"))) {
+        throw "SciPy-free centatom-cli.exe TE refinement smoke test failed!"
+    }
+    Write-Host "SciPy-free TE boundary refinement smoke test verified cleanly!"
 
     # 5. Create portable ZIP archive
     $Version = (python -c "import centatom; print(centatom.__version__)").Trim()

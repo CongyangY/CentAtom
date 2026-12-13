@@ -304,3 +304,21 @@ def test_triangle_vertices_and_colors_match_scalar_geometry():
             colors.append(float(sim[i, j]))
     np.testing.assert_array_equal(polys, expected)
     np.testing.assert_array_equal(values, colors)
+
+
+def test_spatial_refinement_paginates_large_cohorts(tmp_path, monkeypatch):
+    from matplotlib import pyplot as plt
+
+    cores = {("plant", f"chr{i}"): [] for i in range(25)}
+    pages = {}
+
+    def capture(fig, output, stem):
+        assert fig.get_figheight() < 17
+        pages[stem] = [ax.get_title(loc="left") for ax in fig.axes if ax.get_title(loc="left")]
+        plt.close(fig)
+
+    monkeypatch.setattr(plot_module, "_save", capture)
+    plot_module._spatial_figure(cores, dict.fromkeys(cores, (0, 200_000)), None, None, tmp_path)
+    assert list(pages) == ["fig4_spatial_refinement_p1", "fig4_spatial_refinement_p2"]
+    assert [len(titles) for titles in pages.values()] == [24, 1]
+    assert pages["fig4_spatial_refinement_p2"] == ["A. chr24"]

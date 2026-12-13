@@ -33,11 +33,10 @@ from ..io_utils import (
     check_minimap2_status,
     fasta_sources,
     load_sequences,
-    portrait_keys,
     write_tsv,
 )
 from ..library import build_library
-from ..plot import plot_results
+from ..plot import _read_atoms, plot_results
 from ..refine import refine_sources
 from .plots_svg import _encode_rgb_tiff_bytes, build_studio_payload, render_svg_to_format, write_summary_xlsx
 
@@ -653,6 +652,8 @@ def open_native_dialog(dialog_mode: str, initial_dir: str | None = None) -> dict
 class _GuiState:
     def __init__(self, default_workdir: Path):
         self.lock = threading.Lock()
+        self.plot_lock = threading.Lock()
+        self.payload_version = 0
         self.monitor = _SystemMonitor()
         self.default_workdir = default_workdir
         self.running = False
@@ -673,24 +674,33 @@ class _GuiState:
         ]
         self.payload: dict | None = None
 
-    def snapshot(self) -> dict:
+    def payload_snapshot(self) -> dict:
+        with self.lock:
+            return {
+                "run_id": self.run_id, "payload_version": self.payload_version,
+                "unlocked_step": self.unlocked_step, "payload": self.payload,
+            }
+
+    def snapshot(self, *, include_payload=False) -> dict:
         cpu_pct, ram_gb = self.monitor.sample()
         with self.lock:
             elapsed = (time.perf_counter() - self.started_at) if self.running else self.elapsed_sec
             return {
                 "running": self.running,
                 "run_id": self.run_id,
+                "payload_version": self.payload_version,
+                "n_cores": (self.payload or {}).get("n_cores", 0),
                 "mode": self.mode,
                 "threads": self.threads,
                 "elapsed_sec": round(elapsed, 1),
                 "overall_pct": self.overall_pct,
                 "unlocked_step": self.unlocked_step,
                 "cpu_pct": cpu_pct,
-                "ram_gb": ram_gb,
+                "mem_gb": ram_gb,
                 "step_states": list(self.step_states),
                 "error": self.error,
                 "outdir": str(self.outdir) if self.outdir else "",
-                "payload": self.payload,
+                **({"payload": self.payload} if include_payload else {}),
             }
 
     def next_outdir(self, mode: str) -> Path:
@@ -780,6 +790,7 @@ class _GuiState:
             requested = Path(raw_out).expanduser() if raw_out else None
 
             self.run_id += 1
+            self.payload_version += 1
             self.mode = mode
             self.threads = min(os.cpu_count() or 1, threads)
             self.outdir = None
@@ -863,7 +874,8 @@ class _GuiState:
             ref_sample = path_to_sample.get(ref_path)
             if ref_path and not ref_sample:
                 raise ValueError("Reference FASTA must be one of the input files.")
-            outdir = self._prepare_output(requested, files)
+            with self.plot_lock:
+                outdir = self._prepare_output(requested, files)
             with self.lock:
                 self.outdir = outdir
 
@@ -873,10 +885,7 @@ class _GuiState:
                 t0 = time.perf_counter()
                 refine_dir = outdir / "refine"
                 sequence_cache = {}
-                keys = [(s.sample, s.chrom) for s in sources]
-                # Studio requests the first 24 loci, publication plots up to 12 representatives.
-                refined = refine_sources(sources, refine_dir, threads=threads, sequence_cache=sequence_cache,
-                                         portrait_loci=set(keys[:24]) | set(portrait_keys(keys)))
+                refined = refine_sources(sources, refine_dir, threads=threads, sequence_cache=sequence_cache)
                 write_tsv(
                     outdir / "core_manifest.tsv",
                     ("sample", "chrom", "fasta_path", "record", "start0", "end0", "qc_status"),
@@ -888,16 +897,15 @@ class _GuiState:
                         for s in refined
                     ),
                 )
+                payload = build_studio_payload(outdir, stage=1)
                 d1 = time.perf_counter() - t0
-                if d1 < 0.22:
-                    time.sleep(0.22 - d1)
-                p1 = build_studio_payload(outdir, sequence_cache=sequence_cache)
                 with self.lock:
                     self.step_states[0] = {"status": "done", "time": f"{d1:.1f}s"}
                     self.step_states[1] = {"status": "run", "time": ""}
                     self.overall_pct = 28
                     self.unlocked_step = 1
-                    self.payload = p1
+                    self.payload = payload
+                    self.payload_version += 1
 
                 # Step 2: De novo satellite & retrotransposon library discovery
                 t1 = time.perf_counter()
@@ -909,18 +917,16 @@ class _GuiState:
                     with self.lock:
                         self.step_states[1] = {"status": "wait", "time": ""}
                         self.error = "no_signal: no informative cores for library discovery"
+                        self.elapsed_sec = time.perf_counter() - self.started_at
                         self.running = False
                     return
                 d2 = time.perf_counter() - t1
-                if d2 < 0.22:
-                    time.sleep(0.22 - d2)
-                p2 = build_studio_payload(outdir, sequence_cache=sequence_cache)
                 with self.lock:
                     self.step_states[1] = {"status": "done", "time": f"{d2:.1f}s"}
                     self.step_states[2] = {"status": "run", "time": ""}
                     self.overall_pct = 56
                     self.unlocked_step = 2
-                    self.payload = p2
+                    self.payload_version += 1
 
                 # Step 3: Non-overlapping nested repeat atomization
                 t2 = time.perf_counter()
@@ -933,29 +939,26 @@ class _GuiState:
                     sensitivity="standard",
                     threads=threads, sequence_cache=sequence_cache,
                 )
+                payload = build_studio_payload(outdir, stage=3, previous=payload)
                 d3 = time.perf_counter() - t2
-                if d3 < 0.22:
-                    time.sleep(0.22 - d3)
-                p3 = build_studio_payload(outdir, sequence_cache=sequence_cache)
                 with self.lock:
                     self.step_states[2] = {"status": "done", "time": f"{d3:.1f}s"}
                     self.step_states[3] = {"status": "run", "time": ""}
                     self.overall_pct = 82
                     self.unlocked_step = 3
-                    self.payload = p3
+                    self.payload = payload
+                    self.payload_version += 1
 
-                # Step 4: Comparative turnover & publication vector plots
+                # Step 4: Comparative turnover and publication PNG previews
                 t3 = time.perf_counter()
                 comp_dir = outdir / "compare"
                 compare_atoms(atom_dir, comp_dir, reference_samples=ref_sample)
-                plot_results(
-                    atom_dir,
-                    comp_dir,
-                    outdir / "plot",
-                    refine_dir=refine_dir,
-                    formats=("png", "pdf", "svg"), threads=threads, sequence_cache=sequence_cache,
-                )
-                p4 = build_studio_payload(outdir, sequence_cache=sequence_cache)
+                with self.plot_lock:
+                    plot_results(
+                        atom_dir, comp_dir, outdir / "plot", refine_dir=refine_dir, gui_preview=True,
+                        formats=("png",), threads=threads, sequence_cache=sequence_cache,
+                    )
+                payload = build_studio_payload(outdir, stage=4, previous=payload)
                 d4 = time.perf_counter() - t3
 
                 total_elapsed = time.perf_counter() - self.started_at
@@ -985,7 +988,8 @@ class _GuiState:
                     self.overall_pct = 100
                     self.unlocked_step = 4
                     self.elapsed_sec = total_elapsed
-                    self.payload = p4
+                    self.payload = payload
+                    self.payload_version += 1
                     self.running = False
 
         except Exception as exc:
@@ -997,6 +1001,31 @@ class _GuiState:
                     if st["status"] == "run":
                         st["status"] = "wait"
                 self.running = False
+
+
+def _render_cli_figure(outdir: Path, figures: dict, stem: str, fmt: str):
+    """Render only the indexed figure, using the cohort-wide publication colours."""
+    from .. import plot_manuscript as manuscript
+
+    match = next(((kind, entry) for kind, entries in figures.items() for entry in entries
+                  if entry["stem"] == stem), None)
+    if match is None:
+        raise ValueError(f"Unknown Studio figure: {stem}")
+    kind, entry = match
+    atom_dir, refine_dir, output = outdir / "atomize", outdir / "refine", outdir / "plot"
+    cores, extents, labels = _read_atoms(atom_dir, set())
+    if kind == "locus_portrait":
+        manuscript.render_locus_portraits_if_sequences_present(
+            cores, extents, labels, atom_dir, refine_dir, {}, output,
+            locus_key=(entry["sample"], entry["chrom"]), formats=(fmt,),
+        )
+    elif kind == "spacing_spec":
+        manuscript.render_monomer_periodicity_if_present(cores, atom_dir, output, formats=(fmt,))
+    elif kind == "synteny_pan":
+        manuscript.render_pangenome_synteny_if_applicable(
+            cores, extents, labels, atom_dir, outdir / "compare", refine_dir, output,
+            only_chrom=entry["chrom"], formats=(fmt,),
+        )
 
 
 def _locate_quickstart_examples() -> tuple[str, list[dict]]:
@@ -1099,18 +1128,24 @@ def create_server(
                 })
                 return
 
-            if path == "/api/status":
-                self._send_json(gui_state.snapshot())
+            if path in ("/api/status", "/api/payload", "/api/download_xlsx", "/api/figure_file") and not self._local_request():
                 return
-
-            if path in ("/api/download_xlsx", "/api/figure_file") and not self._local_request():
+            if path == "/api/status":
+                include = parse_qs(urlsplit(self.path).query).get("include_payload") == ["1"]
+                self._send_json(gui_state.snapshot(include_payload=include))
+                return
+            if path == "/api/payload":
+                self._send_json(gui_state.payload_snapshot())
                 return
             if path == "/api/download_xlsx":
-                snap = gui_state.snapshot()
-                outdir = Path(snap["outdir"]) if snap["outdir"] else None
-                rows = (snap["payload"] or {}).get("table_rows") or []
+                with gui_state.lock:
+                    outdir = gui_state.outdir
+                    rows = (gui_state.payload or {}).get("table_rows")
+                    step = gui_state.unlocked_step
                 if outdir and rows:
-                    xlsx_file = write_summary_xlsx(rows, outdir / "CentAtom_Summary.xlsx")
+                    xlsx_file = outdir / "CentAtom_Summary.xlsx"
+                    if step < 3 or not xlsx_file.is_file():
+                        write_summary_xlsx(rows, xlsx_file)
                     data = xlsx_file.read_bytes()
                     self.send_response(HTTPStatus.OK)
                     self.send_header(
@@ -1135,8 +1170,10 @@ def create_server(
                     self._send_json({"error": "Invalid figure path or format."}, HTTPStatus.BAD_REQUEST)
                     return
 
-                snap = gui_state.snapshot()
-                outdir = Path(snap["outdir"]) if snap["outdir"] else None
+                with gui_state.lock:
+                    outdir = gui_state.outdir
+                    figures = (gui_state.payload or {}).get("cli_figures", {})
+                    run_id = gui_state.run_id
                 if not outdir:
                     self._send_json({"error": "No active output directory."}, HTTPStatus.BAD_REQUEST)
                     return
@@ -1148,11 +1185,23 @@ def create_server(
                 except Exception:
                     self._send_json({"error": "Invalid figure path."}, HTTPStatus.BAD_REQUEST)
                     return
-                if not target.is_relative_to(plot_root) or target == plot_root or not target.is_file():
-                    self._send_json({"error": f"Figure file not found: {rel}.{src_ext}"}, HTTPStatus.BAD_REQUEST)
+                if (plot_root != outdir / "plot" or not target.is_relative_to(plot_root)
+                        or target != plot_root / f"{rel}.{src_ext}"):
+                    self._send_json({"error": "Invalid figure path."}, HTTPStatus.BAD_REQUEST)
                     return
 
                 try:
+                    # Matplotlib uses process-wide rcParams. Concurrent downloads of the
+                    # same stem must also wait until the first save has completed.
+                    with gui_state.plot_lock:
+                        if run_id != gui_state.run_id:
+                            raise ValueError("The active run changed.")
+                        if not target.is_file():
+                            _render_cli_figure(outdir, figures, rel, src_ext)
+                        if not target.is_file():
+                            raise ValueError(f"Cannot render {rel}. Check the original FASTA and locus signal.")
+                        if fmt != "tiff":
+                            data = target.read_bytes()
                     if fmt == "tiff":
                         import matplotlib.image as mpimg
 
@@ -1171,10 +1220,8 @@ def create_server(
                         else:
                             rgb = arr[:, :, :3]
                         data = _encode_rgb_tiff_bytes(rgb, dpi=300)
-                    else:
-                        data = target.read_bytes()
-                except Exception as exc:
-                    self._send_json({"error": f"Failed to read figure: {exc}"}, HTTPStatus.BAD_REQUEST)
+                except (OSError, ValueError) as exc:
+                    self._send_json({"error": f"Failed to load figure: {exc}"}, HTTPStatus.BAD_REQUEST)
                     return
 
                 base_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(rel).name) or "figure"
@@ -1256,7 +1303,8 @@ def create_server(
                     locus = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(body.get("locus") or "ALL"))
                     filename = f"CentAtom_{plot_id}_{locus}_Arial.{fmt}"
                     svg_markup = str(body.get("svg_markup", ""))
-                    raw = render_svg_to_format(svg_markup, fmt, dpi=300)
+                    with gui_state.plot_lock:
+                        raw = render_svg_to_format(svg_markup, fmt, dpi=300)
 
                     snap = gui_state.snapshot()
                     if snap["outdir"]:
