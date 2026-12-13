@@ -91,7 +91,7 @@ def test_threads_accepts_high_core_counts_and_rejects_nonpositive(capsys):
     import pytest
     from centatom import __version__
 
-    assert __version__ == "1.1.0"
+    assert __version__ == "1.2.0"
     parser = cli._parser()
     args = parser.parse_args(["refine", "--fasta", "chr.fa", "--threads", "32", "--outdir", "out"])
     assert args.threads == 32
@@ -99,7 +99,7 @@ def test_threads_accepts_high_core_counts_and_rejects_nonpositive(capsys):
         parser.parse_args(["refine", "--fasta", "chr.fa", "--threads", "0", "--outdir", "out"])
     with pytest.raises(SystemExit):
         parser.parse_args(["--version"])
-    assert "CentAtom 1.1.0" in capsys.readouterr().out
+    assert f"CentAtom {__version__}" in capsys.readouterr().out
 
 
 def test_run_validates_options_before_io_and_removes_stale_success_on_failure(tmp_path):

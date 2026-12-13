@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 — 2026-12-13
+
+- **Portable numerical parity and safety.** The SciPy-free path used by Windows portable builds now matches the regular numerical implementation, including sparse `csr_matrix.mean`. Output-directory checks, stale-success handling and process cleanup protect existing results and distinguish interrupted jobs from completed runs.
+- **Reproducible libraries and comparisons.** Library construction and divergence bins are independent of input order. Two passes over REP chunks bound working memory. Equal-cost partial flows now maximize matched mass. Zero-coverage samples are isolated, and `qc_status` and `branch_conflict` report competing localization evidence.
+- **Throughput.** Native 12-mer `lag_histogram`, fused `encode_sampled`, batched minimap2 calls, within-run sequence reuse and parallel plotting reduced CLI elapsed time by about 28% in the Col-CEN profile versus 1.1.0.
+- **Desktop Studio and figures.** Preview mode supports on-demand PDF/SVG export. Lightweight polling reduced status payload by 99.93%; the Col-CEN GUI profile took about 46% less time. Rotated triangles label genomic lag at twice the plotted height. Plots retain long chromosomes, calculate correlations per chromosome, keep high-divergence atoms in an overflow bin and color barcodes by majority channel.
+
 ## 1.1.0 — 2026-12-10
 
 ### Improvements & Fixes

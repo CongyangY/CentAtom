@@ -20,7 +20,7 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
 
 > [!TIP]
 > ### 📦 Direct ZIP Downloads (No `git` or Environment Setup Needed!)
-> * **🪟 Windows 10/11 Zero-Install Desktop & CMD Bundle (`CentAtom-v1.1.0-Windows-x64-Portable.zip`)**: [**👉 Download Latest Windows Portable `.ZIP` from GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest)
+> * **🪟 Windows 10/11 Zero-Install Desktop & CMD Bundle (`CentAtom-v1.2.0-Windows-x64-Portable.zip`)**: [**👉 Download Latest Windows Portable `.ZIP` from GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest)
 >   * **Point-and-Click GUI (Zero Console Box)**: Unzip and double-click **`CentAtom.exe`**. Pre-bundles official static `minimap2.exe` (v2.31) and C k-mer acceleration—no Python, Conda, WSL, or `PATH` setup required.
 >   * **Windows `CMD` / PowerShell CLI**: Includes **`centatom-cli.exe`** in the same folder for running all CLI subcommands in Windows `CMD` (`centatom-cli.exe run --fasta ...`).
 > * **📁 Source Code `.ZIP` Archive (Linux / macOS / Windows Python)**: [**👉 Download Source Code `.ZIP`**](https://github.com/CongyangY/CentAtom/archive/refs/heads/main.zip) *(or clone via `git clone` / install via `conda` & `pip` below).*
@@ -47,7 +47,7 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
 
 ### Method 1: Windows Zero-Install Portable `.ZIP` (Double-Click GUI + `CMD` CLI)
 
-1. Download **`CentAtom-v1.1.0-Windows-x64-Portable.zip`** from [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest).
+1. Download **`CentAtom-v1.2.0-Windows-x64-Portable.zip`** from [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest).
 2. Extract the entire archive to any local folder (e.g. `D:\CentAtom` — ultra-lightweight ~35 MB unzipped).
 3. **To use the Graphical Interface**: Double-click **`CentAtom.exe`** (an instant progress-bar splash screen appears while the single-file engine initializes, with zero black console window).
 4. **To use in Windows `CMD` or PowerShell**: Open `cmd.exe` in that folder and run `centatom-cli.exe --help` (bundled `bin\minimap2.exe` is detected automatically).

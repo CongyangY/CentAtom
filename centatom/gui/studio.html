@@ -314,7 +314,7 @@
         <div>
           <div class="row" style="gap:7px;">
             <strong style="font-size:16px;" data-i18n="appTitle">CentAtom</strong>
-            <span id="ver-badge" class="mono" style="padding:2px 8px;border-radius:999px;background:var(--sidebar);font-size:11px;">v1.1.0</span>
+            <span id="ver-badge" class="mono" style="padding:2px 8px;border-radius:999px;background:var(--sidebar);font-size:11px;">v1.2.0</span>
           </div>
           <div class="muted" style="font-size:12px;" data-i18n="appSub">Whole-chromosome centromere localization &amp; pangenome visual studio</div>
         </div>
@@ -739,7 +739,7 @@
           const info = await res.json();
           hostMaxCpu = Math.max(1, info.max_cpus || hostMaxCpu);
           selectedCpu = Math.max(1, Math.min(hostMaxCpu, Math.round(hostMaxCpu * 0.75)));
-          document.getElementById("ver-badge").textContent = "v" + (info.version || "1.1.0");
+          document.getElementById("ver-badge").textContent = "v" + (info.version || "1.2.0");
 
           const mm2Dot = document.getElementById("mm2-dot");
           const mm2Txt = document.getElementById("mm2-status-txt");

@@ -1,6 +1,6 @@
 ========================================================================
-  CentAtom v1.1.0 — Slim Single-File Windows x64 Portable Edition
-  CentAtom v1.1.0 — Windows 64位轻量单文件免安装桌面版（已内置 minimap2.exe）
+  CentAtom v1.2.0 — Slim Single-File Windows x64 Portable Edition
+  CentAtom v1.2.0 — Windows 64位轻量单文件免安装桌面版（已内置 minimap2.exe）
 ========================================================================
 
 [English Quick Start]
