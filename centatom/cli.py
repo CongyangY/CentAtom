@@ -26,6 +26,8 @@ def _sources(parser, fasta_flag="--fasta", bed=False):
 
 
 def _refine_options(parser):
+    parser.add_argument("--normalize-chroms", action="store_true",
+                        help="normalize chromosome names such as chr01 and 1 to Chr1, preserving FASTA records")
     parser.add_argument("--window-bp", type=int, help="50 kb by default, 20 kb after native satellite localization")
     parser.add_argument("--coarse-locator", choices=["auto", "native", "none", "bed"], default="auto",
                         help="auto locates long inputs first; use native to force or bed for external candidates")
@@ -103,11 +105,6 @@ def _parser():
     plot.add_argument("--atomize-dir", type=Path, required=True)
     plot.add_argument("--compare-dir", type=Path, required=True)
     plot.add_argument("--refine-dir", type=Path)
-    plot.add_argument("--truth-bed", type=Path)
-    plot.add_argument("--plot-chromosomes", help="comma-separated chromosomes to display")
-    plot.add_argument("--figure-formats", default="png,pdf", help="comma-separated subset of png,pdf,svg")
-    plot.add_argument("--no-locus-portraits", action="store_true", help="skip rendering per-locus k-mer self-similarity portraits")
-    plot.add_argument("--portrait-chromosomes", help="comma-separated chromosomes to include in locus_portraits/")
     run = sub.add_parser("run", help="run refinement, library discovery, atomization, comparison and plotting")
     _sources(run, bed=True)
     _refine_options(run)
@@ -118,11 +115,19 @@ def _parser():
     run.add_argument("--no-refine", action="store_true", help="treat inputs as already refined cores")
     run.add_argument("--library-records", help="comma-separated sample/chrom keys; default uses all inputs")
     run.add_argument("--also-standard", action="store_true", help="also map with standard presets when primary sensitivity is sensitive")
-    run.add_argument("--truth-bed", type=Path, help="reference interval overlay for plotting")
-    run.add_argument("--plot-chromosomes", help="comma-separated chromosomes to display")
-    run.add_argument("--figure-formats", default="png,pdf", help="comma-separated subset of png,pdf,svg")
-    run.add_argument("--no-locus-portraits", action="store_true", help="skip rendering per-locus k-mer self-similarity portraits")
-    run.add_argument("--portrait-chromosomes", help="comma-separated chromosomes to include in locus_portraits/")
+    for command in (plot, run):
+        command.add_argument("--truth-bed", type=Path, help="reference interval overlay for plotting")
+        command.add_argument("--plot-chromosomes", help="comma-separated chromosomes to display")
+        command.add_argument("--figure-formats", default="png,pdf", help="comma-separated subset of png,pdf,svg")
+        command.add_argument("--no-locus-portraits", action="store_true",
+                             help="skip rendering per-locus k-mer self-similarity portraits")
+        command.add_argument("--portrait-chromosomes", help="comma-separated chromosomes to include in locus_portraits/")
+        command.add_argument("--max-portraits", type=int, default=12,
+                             help="maximum locus portraits to render; 0 renders all (default: 12)")
+        command.add_argument("--signal-track", type=Path,
+                             help="optional bedGraph/TSV(.gz) experimental signal track (e.g. CENH3 ChIP/input enrichment)")
+        command.add_argument("--signal-label", default="ChIP/input",
+                             help="y-axis label for --signal-track (default: ChIP/input)")
     for command in (refine, build, atom, compare, plot, run):
         command.add_argument("--outdir", type=Path, required=True)
     gui = sub.add_parser("gui", help="launch the interactive CentAtom Desktop visual studio")
@@ -137,11 +142,12 @@ def _input_sources(args):
     from .io_utils import fasta_sources, manifest_sources
 
     bed = getattr(args, "regions_bed", None)
+    normalize = getattr(args, "normalize_chroms", False)
     if args.manifest:
         if bed:
             raise ValueError("--regions-bed requires --fasta; use start0/end0 in a manifest")
-        return manifest_sources(args.manifest)
-    return fasta_sources(args.fasta, bed)
+        return manifest_sources(args.manifest, normalize_chroms=normalize)
+    return fasta_sources(args.fasta, bed, normalize_chroms=normalize)
 
 
 def _refine(args, sources, outdir, sequence_cache=None):
@@ -152,7 +158,8 @@ def _refine(args, sources, outdir, sequence_cache=None):
     if sequence_cache is not None and not args.no_locus_portraits:
         selected = args.portrait_chromosomes or args.plot_chromosomes
         chroms = {c.strip() for c in selected.split(",") if c.strip()} if selected else set()
-        portraits.update(portrait_keys((s.sample, s.chrom) for s in sources if not chroms or s.chrom in chroms))
+        keys = ((s.sample, s.chrom) for s in sources if not chroms or s.chrom in chroms)
+        portraits.update(portrait_keys(keys, args.max_portraits))
 
     return refine_sources(sources, outdir, window_bp=args.window_bp, smooth_bp=args.smooth_bp,
                           threshold_frac=args.threshold_frac, method=args.method,
@@ -203,17 +210,29 @@ def _plot(args, atomize_dir, compare_dir, outdir, refine_dir, sequence_cache=Non
         outdir,
         refine_dir=refine_dir,
         truth_bed=args.truth_bed,
+        signal_track=args.signal_track,
+        signal_label=args.signal_label,
         chromosomes=args.plot_chromosomes,
         formats=args.figure_formats,
         locus_portraits=not args.no_locus_portraits,
         portrait_chromosomes=args.portrait_chromosomes,
+        max_portraits=args.max_portraits,
         threads=args.threads, sequence_cache=sequence_cache,
     )
 
 
-def _validate_run_options(args):
+def _validate_plot_options(args):
     from .plot import _normalize_formats
 
+    if args.max_portraits < 0:
+        raise ValueError("--max-portraits must be nonnegative")
+    if args.signal_track and not args.signal_track.is_file():
+        raise FileNotFoundError(f"--signal-track file not found: {args.signal_track}")
+    _normalize_formats(args.figure_formats)
+
+
+def _validate_run_options(args):
+    _validate_plot_options(args)
     if args.also_standard and args.sensitivity != "sensitive":
         raise ValueError("--also-standard requires --sensitivity sensitive")
     if args.manifest and args.regions_bed:
@@ -239,7 +258,6 @@ def _validate_run_options(args):
         raise ValueError("Require --chunk-bp >= 15 and 80 <= min-period <= max-period <= 2000")
     if args.annotation_table and not args.annotate_lib:
         raise ValueError("--annotation-table requires --annotate-lib")
-    _normalize_formats(args.figure_formats)
 
 
 def _run_pipeline(args):
@@ -324,6 +342,7 @@ def main(argv=None):
             elif args.command == "compare":
                 _compare(args, args.atomize_dir, args.outdir)
             elif args.command == "plot":
+                _validate_plot_options(args)
                 _plot(args, args.atomize_dir, args.compare_dir, args.outdir, args.refine_dir)
             else:
                 _run_pipeline(args)

@@ -33,14 +33,21 @@ from ..io_utils import (
     check_minimap2_status,
     fasta_sources,
     load_sequences,
+    load_signal_tracks,
     write_tsv,
 )
 from ..library import build_library
-from ..plot import _read_atoms, plot_results
+from ..plot import _bed_intervals, _read_atoms, plot_results
 from ..refine import refine_sources
 from .plots_svg import _encode_rgb_tiff_bytes, build_studio_payload, render_svg_to_format, write_summary_xlsx
 
 FASTA_EXT_RE = re.compile(r"\.(fa|fasta|fna|fas)(\.gz)?$", re.IGNORECASE)
+_FILE_KINDS = {
+    "fasta": ("FASTA sequences", "*.fa *.fasta *.fna *.fas *.gz"),
+    "bed": ("Reference intervals", "*.bed *.bed.gz *.gz"),
+    "track": ("Experimental signal", "*.bedgraph *.bedGraph *.bg *.tsv *.txt *.gz"),
+    "npz": ("Nuclear gene distances", "*.npz"),
+}
 
 
 def _ensure_safe_stdio():
@@ -270,7 +277,7 @@ def _win32_force_foreground(hwnd: int):
         pass
 
 
-def _win32_ctypes_fallback_dialog(dialog_mode: str, start_dir: str) -> dict:
+def _win32_ctypes_fallback_dialog(dialog_mode: str, start_dir: str, file_kind="fasta") -> dict:
     """Direct Win32 comdlg32.dll / shell32.dll UTF-16 fallback if Tkinter is absent."""
     from ctypes import wintypes
 
@@ -317,7 +324,8 @@ def _win32_ctypes_fallback_dialog(dialog_mode: str, start_dir: str) -> dict:
 
         buf_len = 65536
         file_buf = ctypes.create_unicode_buffer(buf_len)
-        flt = "FASTA Assemblies (*.fa;*.fasta;*.fna;*.fas;*.gz)\0*.fa;*.fasta;*.fna;*.fas;*.gz\0All Files (*.*)\0*.*\0\0"
+        title, patterns = _FILE_KINDS[file_kind]
+        flt = f"{title}\0{patterns.replace(' ', ';')}\0All Files (*.*)\0*.*\0\0"
         OFN_EXPLORER = 0x00080000
         OFN_FILEMUSTEXIST = 0x00001000
         OFN_PATHMUSTEXIST = 0x00000800
@@ -335,7 +343,7 @@ def _win32_ctypes_fallback_dialog(dialog_mode: str, start_dir: str) -> dict:
         ofn.lpstrFile = ctypes.cast(file_buf, ctypes.c_void_p)
         ofn.nMaxFile = buf_len
         ofn.lpstrInitialDir = start_dir
-        ofn.lpstrTitle = "Select Genome FASTA File(s)"
+        ofn.lpstrTitle = title
         ofn.Flags = flags
 
         if not GetOpenFileNameW(ctypes.byref(ofn)):
@@ -458,12 +466,12 @@ class _DialogDispatcher:
             except Exception:
                 pass
 
-    def open_dialog(self, dialog_mode: str, initial_dir: str | None = None) -> dict:
+    def open_dialog(self, dialog_mode: str, initial_dir: str | None = None, file_kind="fasta") -> dict:
         if not self._busy_lock.acquire(blocking=False):
             return {"busy": True, "cancelled": True, "files": []}
         try:
             reply_q: queue.Queue = queue.Queue(maxsize=1)
-            self._req_q.put((dialog_mode, initial_dir, reply_q))
+            self._req_q.put((dialog_mode, initial_dir, file_kind, reply_q))
             return reply_q.get()
         finally:
             self._busy_lock.release()
@@ -494,21 +502,23 @@ class _DialogDispatcher:
                 tk_filedialog = None
 
         while True:
-            dialog_mode, initial_dir, reply_q = self._req_q.get()
+            dialog_mode, initial_dir, file_kind, reply_q = self._req_q.get()
             try:
-                res = self._handle_one(dialog_mode, initial_dir, tk_root, tk_filedialog)
+                res = self._handle_one(dialog_mode, initial_dir, tk_root, tk_filedialog, file_kind)
             except Exception as exc:
                 res = {"error": f"Native dialog failed: {exc}", "files": []}
             reply_q.put(res)
 
-    def _handle_one(self, dialog_mode: str, initial_dir: str | None, tk_root, tk_filedialog) -> dict:
+    def _handle_one(self, dialog_mode: str, initial_dir: str | None, tk_root, tk_filedialog, file_kind="fasta") -> dict:
         cleaned_init = _clean_path_str(initial_dir or "")
         if cleaned_init and Path(cleaned_init).is_file():
             cleaned_init = str(Path(cleaned_init).parent)
         start_dir = str(Path(cleaned_init).expanduser()) if cleaned_init and Path(cleaned_init).exists() else str(Path.home())
 
-        # 0. Modern Windows 10/11 COM IFileOpenDialog via native _win_dialogs.dll (zero Tcl/Tk bloat!)
-        if self._win_dll is not None:
+        # The bundled COM dialog hardcodes a FASTA filter. Other file types
+        # use GetOpenFileNameW in portable builds without Tk.
+        title, patterns = _FILE_KINDS[file_kind]
+        if self._win_dll is not None and file_kind == "fasta":
             mode_id = {"single_file": 0, "multi_files": 1, "import_folder": 2, "output_folder": 3}.get(dialog_mode, 0)
             buf_cap = 131072
             out_buf = ctypes.create_unicode_buffer(buf_cap)
@@ -527,7 +537,8 @@ class _DialogDispatcher:
         # 1. macOS Cocoa Finder via osascript
         if sys.platform == "darwin":
             if dialog_mode == "single_file":
-                script = 'POSIX path of (choose file with prompt "Select Genome FASTA (.fa / .fna / .fa.gz)")'
+                types = ", ".join(f'"{p[2:]}"' for p in patterns.split() if p.count(".") == 1)
+                script = f'POSIX path of (choose file of type {{{types}}} with prompt "{title}")'
                 proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
                 if proc.returncode == 0 and proc.stdout.strip():
                     return {"files": _file_info_list([proc.stdout.strip()])}
@@ -596,13 +607,10 @@ class _DialogDispatcher:
 
                 tk_root.focus_force()
 
-                filetypes = [
-                    ("FASTA Assemblies", "*.fa *.fasta *.fna *.fas *.fa.gz *.fasta.gz *.fna.gz *.fas.gz *.gz"),
-                    ("All files", "*.*"),
-                ]
+                filetypes = [(title, patterns), ("All files", "*.*")]
                 if dialog_mode == "single_file":
                     picked = tk_filedialog.askopenfilename(
-                        parent=tk_root, initialdir=start_dir, title="Select Genome FASTA File", filetypes=filetypes
+                        parent=tk_root, initialdir=start_dir, title=title, filetypes=filetypes
                     )
                     return {"files": _file_info_list([picked])} if picked else {"cancelled": True, "files": []}
                 if dialog_mode == "multi_files":
@@ -631,7 +639,7 @@ class _DialogDispatcher:
 
         # 3. Direct Win32 C-API fallback on Windows
         if os.name == "nt":
-            return _win32_ctypes_fallback_dialog(dialog_mode, start_dir)
+            return _win32_ctypes_fallback_dialog(dialog_mode, start_dir, file_kind)
 
         return {"error": "No graphical file dialog backend available on this system.", "files": []}
 
@@ -640,12 +648,12 @@ _DIALOG_DISPATCHER: _DialogDispatcher | None = None
 _DIALOG_INIT_LOCK = threading.Lock()
 
 
-def open_native_dialog(dialog_mode: str, initial_dir: str | None = None) -> dict:
+def open_native_dialog(dialog_mode: str, initial_dir: str | None = None, file_kind="fasta") -> dict:
     global _DIALOG_DISPATCHER
     with _DIALOG_INIT_LOCK:
         if _DIALOG_DISPATCHER is None:
             _DIALOG_DISPATCHER = _DialogDispatcher()
-    return _DIALOG_DISPATCHER.open_dialog(dialog_mode, initial_dir)
+    return _DIALOG_DISPATCHER.open_dialog(dialog_mode, initial_dir, file_kind)
 
 
 # ================= BACKGROUND PIPELINE RUNNER STATE =================
@@ -666,6 +674,9 @@ class _GuiState:
         self.unlocked_step = 0
         self.error = ""
         self.outdir: Path | None = None
+        self.truth_bed: Path | None = None
+        self.signal_track: Path | None = None
+        self.signal_label = "ChIP/input"
         self.step_states = [
             {"status": "wait", "time": ""},
             {"status": "wait", "time": ""},
@@ -726,13 +737,14 @@ class _GuiState:
                 or any(p.resolve().is_relative_to(outdir) for p in (Path.home(), Path.cwd()))):
             raise ValueError(f"Unsafe output directory: {requested}")
         if any(p.absolute().is_relative_to(outdir) or p.resolve().is_relative_to(outdir) for p in inputs):
-            raise ValueError("Input FASTA must be outside the output directory.")
+            raise ValueError("Input files must be outside the output directory.")
 
         # Remove only generated files, even when a user also keeps notes under plot/ etc.
         formats = ("png", "pdf", "svg")
         figures = ("fig1_age_landscape", "fig2_distance_and_tree", "fig3_turnover_flux",
                    "fig4_spatial_refinement", "fig5_spatial_age_gradient", "fig6_repeat_architecture",
-                   "fig6b_monomer_periodicity")
+                   "fig6b_monomer_periodicity", "fig4_spatial_refinement_p*",
+                   "fig0_whole_chrom_scan*", "fig6c_signal_track_overview*")
         generated = {
             ".": ("run_manifest.json", "core_manifest.tsv", "CentAtom_Summary.xlsx"),
             "refine": ("refined_centromeres.bed", "coarse_candidates.bed", "refine_summary.tsv",
@@ -788,10 +800,28 @@ class _GuiState:
             ref_path = str(Path(ref).expanduser().resolve()) if ref else ""
             raw_out = _clean_path_str(config.get("outdir"))
             requested = Path(raw_out).expanduser() if raw_out else None
+            sensitivity = config.get("sensitivity", "standard")
+            if sensitivity not in ("standard", "sensitive"):
+                raise ValueError("Alignment sensitivity must be standard or sensitive.")
+            optional = {}
+            for name in ("annotate_lib", "truth_bed", "signal_track", "gene_dist"):
+                raw = _clean_path_str(config.get(name))
+                if name == "gene_dist" and mode != "cross":
+                    raw = ""
+                if raw:
+                    path = Path(raw).expanduser()
+                    if not path.is_file():
+                        raise FileNotFoundError(f"{name} file not found: {path}")
+                    optional[name] = path
 
             self.run_id += 1
             self.payload_version += 1
             self.mode = mode
+            self.truth_bed = optional.get("truth_bed")
+            self.signal_track = optional.get("signal_track")
+            self.signal_label = str(config.get("signal_label") or "").strip() or "ChIP/input"
+            self.normalize_chroms = mode == "cross" and config.get("normalize_chroms") is True
+            self.sensitivity = sensitivity
             self.threads = min(os.cpu_count() or 1, threads)
             self.outdir = None
             self.started_at = time.perf_counter()
@@ -807,7 +837,7 @@ class _GuiState:
             ]
             self.payload = None
 
-            worker = threading.Thread(target=self._run_worker, args=(files, ref_path, requested), daemon=True)
+            worker = threading.Thread(target=self._run_worker, args=(files, ref_path, requested, optional), daemon=True)
             worker.start()
             self.running = True
 
@@ -822,9 +852,10 @@ class _GuiState:
             return True
         return any(tok in low for tok in ("mitochondr", "chloroplast", "plastid"))
 
-    def _prepare_sources(self, fasta_paths: list[Path]) -> tuple[list[SequenceSource], dict[str, str]]:
+    def _prepare_sources(self, fasta_paths: list[Path], *, normalize_chroms: bool = False
+                         ) -> tuple[list[SequenceSource], dict[str, str]]:
         raw_sources = []
-        stem_counts: dict[str, int] = {}
+        used_samples: set[str] = set()
         path_to_sample: dict[str, str] = {}
         for raw_p in fasta_paths:
             p = Path(_clean_path_str(str(raw_p))).expanduser().resolve()
@@ -834,12 +865,17 @@ class _GuiState:
             if p.suffix.lower() == ".gz":
                 base = Path(base).stem
             base = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("_") or "Sample"
-            if base in stem_counts:
-                stem_counts[base] += 1
-                sample_id = f"{base}_{stem_counts[base]}"
-            else:
-                stem_counts[base] = 1
-                sample_id = base
+            sample_id = base
+            if base in used_samples:
+                # If a generated A_2 now collides with a literal A_2.fa, continue A's series.
+                root = re.sub(r"_\d+$", "", base)
+                if root in used_samples:
+                    base = root
+                k = 2
+                while f"{base}_{k}" in used_samples:
+                    k += 1
+                sample_id = f"{base}_{k}"
+            used_samples.add(sample_id)
             path_to_sample[str(p)] = sample_id
 
             file_srcs = fasta_sources([p])
@@ -858,9 +894,9 @@ class _GuiState:
                 )
         if not raw_sources:
             raise ValueError("No valid FASTA sequences were provided.")
-        return _validate_sources(raw_sources), path_to_sample
+        return _validate_sources(raw_sources, normalize_chroms=normalize_chroms), path_to_sample
 
-    def _run_worker(self, files: list[Path], ref_path: str, requested: Path | None):
+    def _run_worker(self, files: list[Path], ref_path: str, requested: Path | None, optional: dict):
         try:
             from threadpoolctl import threadpool_limits
 
@@ -870,12 +906,12 @@ class _GuiState:
             ):
                 os.environ[key] = "1"
 
-            sources, path_to_sample = self._prepare_sources(files)
+            sources, path_to_sample = self._prepare_sources(files, normalize_chroms=self.normalize_chroms)
             ref_sample = path_to_sample.get(ref_path)
             if ref_path and not ref_sample:
                 raise ValueError("Reference FASTA must be one of the input files.")
             with self.plot_lock:
-                outdir = self._prepare_output(requested, files)
+                outdir = self._prepare_output(requested, [*files, *optional.values()])
             with self.lock:
                 self.outdir = outdir
 
@@ -912,7 +948,7 @@ class _GuiState:
                 lib_dir = outdir / "build-lib"
                 selected = [s for s in refined if s.qc_status != "no_signal"]
                 stats = build_library(((s.name, seq) for s, seq in load_sequences(selected, sequence_cache)),
-                                      lib_dir, threads=threads)
+                                      lib_dir, threads=threads, annotate_lib=optional.get("annotate_lib"))
                 if stats.get("qc_status") == "no_signal":
                     with self.lock:
                         self.step_states[1] = {"status": "wait", "time": ""}
@@ -936,10 +972,11 @@ class _GuiState:
                     lib_dir / "centatom_lib.fa",
                     lib_dir / "centatom_lib_meta.tsv",
                     atom_dir,
-                    sensitivity="standard",
+                    sensitivity=self.sensitivity,
                     threads=threads, sequence_cache=sequence_cache,
                 )
-                payload = build_studio_payload(outdir, stage=3, previous=payload)
+                payload = build_studio_payload(outdir, stage=3, previous=payload,
+                                               truth_intervals=_bed_intervals(self.truth_bed))
                 d3 = time.perf_counter() - t2
                 with self.lock:
                     self.step_states[2] = {"status": "done", "time": f"{d3:.1f}s"}
@@ -952,11 +989,12 @@ class _GuiState:
                 # Step 4: Comparative turnover and publication PNG previews
                 t3 = time.perf_counter()
                 comp_dir = outdir / "compare"
-                compare_atoms(atom_dir, comp_dir, reference_samples=ref_sample)
+                compare_atoms(atom_dir, comp_dir, reference_samples=ref_sample, gene_dist=optional.get("gene_dist"))
                 with self.plot_lock:
                     plot_results(
                         atom_dir, comp_dir, outdir / "plot", refine_dir=refine_dir, gui_preview=True,
                         formats=("png",), threads=threads, sequence_cache=sequence_cache,
+                        truth_bed=self.truth_bed, signal_track=self.signal_track, signal_label=self.signal_label,
                     )
                 payload = build_studio_payload(outdir, stage=4, previous=payload)
                 d4 = time.perf_counter() - t3
@@ -968,6 +1006,11 @@ class _GuiState:
                             "version": __version__,
                             "gui_mode": self.mode,
                             "threads": threads,
+                            "sensitivity": self.sensitivity,
+                            "normalize_chroms": self.normalize_chroms,
+                            "signal_label": self.signal_label,
+                            "ref_fasta": ref_path,
+                            **{name: str(path.resolve()) for name, path in optional.items()},
                             "stage_seconds": {
                                 "refine": round(d1, 3),
                                 "build-lib": round(d2, 3),
@@ -1003,7 +1046,8 @@ class _GuiState:
                 self.running = False
 
 
-def _render_cli_figure(outdir: Path, figures: dict, stem: str, fmt: str):
+def _render_cli_figure(outdir: Path, figures: dict, stem: str, fmt: str, *,
+                       truth_bed=None, signal_track=None, signal_label="ChIP/input"):
     """Render only the indexed figure, using the cohort-wide publication colours."""
     from .. import plot_manuscript as manuscript
 
@@ -1014,10 +1058,18 @@ def _render_cli_figure(outdir: Path, figures: dict, stem: str, fmt: str):
     kind, entry = match
     atom_dir, refine_dir, output = outdir / "atomize", outdir / "refine", outdir / "plot"
     cores, extents, labels = _read_atoms(atom_dir, set())
+    if kind in ("locus_portrait", "signal_overview"):
+        tracks = load_signal_tracks(signal_track) if signal_track else {}
     if kind == "locus_portrait":
         manuscript.render_locus_portraits_if_sequences_present(
-            cores, extents, labels, atom_dir, refine_dir, {}, output,
+            cores, extents, labels, atom_dir, refine_dir, _bed_intervals(truth_bed), output,
             locus_key=(entry["sample"], entry["chrom"]), formats=(fmt,),
+            signal_tracks=tracks, signal_label=signal_label,
+        )
+    elif kind == "signal_overview":
+        manuscript.render_signal_track_overview(
+            cores, extents, labels, refine_dir, tracks, output, signal_label=signal_label,
+            formats=(fmt,), only_stem=stem,
         )
     elif kind == "spacing_spec":
         manuscript.render_monomer_periodicity_if_present(cores, atom_dir, output, formats=(fmt,))
@@ -1174,6 +1226,8 @@ def create_server(
                     outdir = gui_state.outdir
                     figures = (gui_state.payload or {}).get("cli_figures", {})
                     run_id = gui_state.run_id
+                    truth_bed, signal_track = gui_state.truth_bed, gui_state.signal_track
+                    signal_label = gui_state.signal_label
                 if not outdir:
                     self._send_json({"error": "No active output directory."}, HTTPStatus.BAD_REQUEST)
                     return
@@ -1197,7 +1251,8 @@ def create_server(
                         if run_id != gui_state.run_id:
                             raise ValueError("The active run changed.")
                         if not target.is_file():
-                            _render_cli_figure(outdir, figures, rel, src_ext)
+                            _render_cli_figure(outdir, figures, rel, src_ext, truth_bed=truth_bed,
+                                               signal_track=signal_track, signal_label=signal_label)
                         if not target.is_file():
                             raise ValueError(f"Cannot render {rel}. Check the original FASTA and locus signal.")
                         if fmt != "tiff":
@@ -1284,7 +1339,11 @@ def create_server(
                 return
 
             if path == "/api/dialog":
-                res = open_native_dialog(body.get("mode", "single_file"), body.get("initial_dir"))
+                kind = body.get("file_kind", "fasta")
+                if not isinstance(kind, str) or kind not in _FILE_KINDS:
+                    self._send_json({"error": "Unknown file_kind."}, HTTPStatus.BAD_REQUEST)
+                    return
+                res = open_native_dialog(body.get("mode", "single_file"), body.get("initial_dir"), kind)
                 self._send_json(res)
                 return
 

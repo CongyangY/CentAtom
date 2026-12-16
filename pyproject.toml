@@ -9,13 +9,7 @@ description = "Annotation-free centromere localization, de novo repeat decomposi
 readme = "README.md"
 requires-python = ">=3.10"
 license = {file = "LICENSE"}
-authors = [
-    {name = "Congyang Yi"},
-    {name = "Congle Zhu"},
-    {name = "Lisha Shen"},
-    {name = "Fangpu Han", email = "fphan@genetics.ac.cn"},
-    {name = "Yang Liu", email = "yangliu@genetics.ac.cn"},
-]
+authors = [{name = "Congyang Yi"}]
 keywords = [
     "bioinformatics",
     "genomics",

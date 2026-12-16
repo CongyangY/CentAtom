@@ -37,7 +37,7 @@
 3. **碱基级零重叠嵌套重复拆解 (`centatom atomize`)**
    - 将每条着丝粒严格划分为互不重叠（0-bp overlap）的物理片段；自动切分串联卫星比对内部 ≥ 500 bp 的长片段插入，使嵌套在卫星阵列内部的亲着丝粒逆转座子（如 *ATHILA*、*CRR*）被准确归属到各自的 `REP` 家族，而非被两侧卫星序列吞没掩盖。
 4. **家族约束部分流周转定量与出版级图谱 (`centatom compare` & `centatom plot`)**
-   - 计算簇 × 分化度（`div_jc`）未归一化物理质量谱、L1 距离矩阵、UPGMA/NJ 进化树、相对宿主核基因树的双侧 Mantel 置换检验、家族内精确最小费用部分流周转（原对偶间隙 < `1e-9`），并按单基因组与泛基因组严格门控自动输出全套发表级图谱（`fig1`–`fig6b`、`locus_portraits/` 45° 自相似肖像图以及 `pangenome_synteny/` 进化树-共线性-散度三联主图，支持 300-DPI PNG、Type-42 可编辑 Arial PDF 及可选 SVG）及中英双语导读文档 `FIGURE_GUIDE.md`。
+   - 计算簇 × 分化度（`div_jc`）未归一化物理质量谱、L1 距离矩阵、UPGMA/NJ 进化树、相对宿主核基因树的双侧 Mantel 置换检验、家族内精确最小费用部分流周转（原对偶间隙 < `1e-9`），并按单基因组与泛基因组严格门控自动输出全套发表级图谱（`fig0`–`fig6c`、`locus_portraits/` 45° 自相似肖像图以及 `pangenome_synteny/` 进化树-共线性-散度三联主图，支持 300-DPI PNG、Type-42 可编辑 Arial PDF 及可选 SVG）及中英双语导读文档 `FIGURE_GUIDE.md`。
 5. **交互式桌面可视化工作台 (`centatom gui` / `CentAtom.exe`)**
    - 内置中英双语（**English | 中文**）一键切换的图形化工作台：支持单物种与跨物种多文件框选 / 整文件夹一键批量导入、自动锁定本机硬件上限的 CPU 核数滑块、运行时实时进度/耗时/CPU 占用率/内存与四步状态监控、8 套顶刊配色方案、每张图右上角 **`?` 读图指南**、全画布自由拖拽移动与双击原地改字的 **100% Arial 真矢量画布**，以及 **`SVG` / `Type-42 PDF` / `300-DPI PNG` / `300-DPI TIFF` / `Excel (.xlsx)`** 一键导出。
 
@@ -190,12 +190,17 @@ accC	Chr1	genomes/accC.fa.gz	Chr1
 | `centatom build-lib` | 无监督 `SAT` 串联单体 + `REP` 逆转座子双通道建库 | `centatom_lib.fa`、`centatom_lib_meta.tsv` |
 | `centatom atomize` | 调用 `minimap2` 比对、嵌套转座切分与零碱基重叠分配 | `atoms/*.atoms.tsv.gz`、`atomize_summary.tsv` |
 | `centatom compare` | 物理分化度谱、L1 距离、UPGMA/NJ 树、Mantel 检验与最小费用部分流 | `pairwise_distances.tsv`、`turnover_by_sample.tsv`、`turnover_by_cluster.tsv` |
-| `centatom plot` | 按模式严格把关输出论文同款 300-DPI PNG + 可编辑 Arial 矢量 PDF 图谱与读图指南 | `fig1`–`fig6b`、`locus_portraits/`、`pangenome_synteny/`、`FIGURE_GUIDE.md` |
+| `centatom plot` | 按模式严格把关输出论文同款 300-DPI PNG + 可编辑 Arial 矢量 PDF 图谱与读图指南 | `fig0`–`fig6c`、`locus_portraits/`、`pangenome_synteny/`、`FIGURE_GUIDE.md` |
 
 - 出图格式与单基因座肖像控制参数（适用于 `plot` 与 `run`）：
   - `--figure-formats png,pdf,svg`：自定义逗号分隔的导出格式组合（可选 `png`、`pdf`、`svg`，默认为 `png,pdf`）。
   - `--no-locus-portraits`：跳过单基因座 45° 自相似肖像图（`locus_portraits/`）渲染，以加快超大型基因组出图速度。
   - `--portrait-chromosomes`：仅对逗号分隔的指定染色体绘制 `locus_portraits/` 肖像图。
+  - `--max-portraits N` 按染色体和样本的自然顺序轮流选取基因座，每轮每条染色体选一个材料。默认最多绘制 12 张，设为 `0` 绘制全部。
+  - `--signal-track FILE --signal-label "CENH3 ChIP/input"` 支持四列 bedGraph 或带表头的 TSV，可用 gzip 压缩。区间采用从 0 开始的左闭右开坐标，样本名和染色体名须与分析结果匹配。同一基因座有多种分辨率时，仅绘制最小窗口。信号与展示区间重叠时，肖像图增加一条实验轨道，并输出信号与重复条形码对齐的 `fig6c_signal_track_overview`。
+  - `fig0_whole_chrom_scan` 对照展示全染色体 15-mer 冗余度与定位评分。重新出图时用 `--refine-dir` 指定精修结果。检测到较长周期时，单体周期谱的横轴可扩展至 2,000 bp。
+
+`run` 和 `refine` 支持 `--normalize-chroms`，可将 `chr01` 和 `1` 等名称统一为 `Chr1`，保留原始 FASTA 记录名。请先确认染色体对应关系。桌面版会提示样本间的染色体名称不匹配。展开**高级分析与论文出图选项**可设置比对灵敏度、已知重复库、参照 BED 和实验信号。跨物种模式还可设置染色体名称标准化和核基因距离矩阵（NPZ）。
 
 运行 `centatom <子命令> --help`（或 `centatom-cli.exe <子命令> --help`）可查看全部详细参数说明。
 
@@ -227,9 +232,7 @@ accC	Chr1	genomes/accC.fa.gz	Chr1
 
 ## 文献引用（Citation）
 
-如果您在研究中使用了 CentAtom，请引用：
-
-> Yi C, Zhu C, Shen L, Han F, Liu Y. Annotation-free resolution of satellite and retrotransposon centromeres across diverse genomes and plant pangenomes with CentAtom. (2026). 永久归档 DOI: https://doi.org/10.6084/m9.figshare.35187055
+> Yi, C. (2026) Annotation-free resolution of satellite and retrotransposon centromeres across genomes and pangenomes with CentAtom. *Figshare*, https://doi.org/10.6084/m9.figshare.35187055.
 
 ---
 

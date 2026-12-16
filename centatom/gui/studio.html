@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CentAtom Desktop Studio</title>
+  <link rel="icon" href="data:," />
   <style>
     :root {
       --bg: #f8fafc;
@@ -46,6 +47,29 @@
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     .muted { color: var(--muted); }
     .hidden { display: none !important; }
+    .advanced {
+      border: 1px solid var(--card-border);
+      border-radius: 9px;
+      background: var(--bg);
+      font-size: 12px;
+    }
+    .advanced summary { padding: 10px 12px; color: var(--primary); cursor: pointer; font-weight: 650; }
+    .advanced[open] summary { border-bottom: 1px solid var(--card-border); }
+    .option-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+      gap: 14px 24px;
+      padding: 14px;
+    }
+    .option-grid > div { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .option-grid label { font-weight: 600; }
+    .option-grid .input-box { min-width: 0; background: white; }
+    .option-grid select { flex: none; width: 100%; }
+    .option-grid .row { flex-wrap: nowrap; }
+    .option-grid .muted { font-size: 11.5px; }
+    .option-grid input[type="checkbox"] { margin: 0; accent-color: var(--primary); }
+    .name-warning { color: #854d0e; background: #fffbeb; border: 1px solid #fde68a;
+                    border-radius: 8px; padding: 10px 12px; font-size: 12px; }
 
     button, select, input[type="text"] {
       font-family: inherit;
@@ -390,6 +414,65 @@
         </div>
       </div>
 
+      <details class="advanced" id="advanced-options">
+        <summary data-i18n="advancedOptions">⚙️ Advanced Options</summary>
+        <div class="option-grid">
+          <div>
+            <label for="sensitivity" data-i18n="sensitivity">Alignment Sensitivity</label>
+            <select id="sensitivity" class="input-box">
+              <option value="standard" data-i18n="standard">Standard (asm20, fast)</option>
+              <option value="sensitive" data-i18n="sensitive">Sensitive (short-seed k=11, divergent TEs)</option>
+            </select>
+          </div>
+          <div>
+            <label for="annotate_lib" data-i18n="knownLibrary">Known Repeat Library</label>
+            <div class="row">
+              <input id="annotate_lib" type="text" class="input-box" placeholder=".fa / .fasta / .fa.gz" />
+              <button type="button" class="btn" onclick="pickOption('annotate_lib','fasta')" data-i18n="browse">Browse…</button>
+              <button type="button" class="btn clear-path" onclick="document.getElementById('annotate_lib').value=''" aria-label="Clear">✕</button>
+            </div>
+            <span class="muted" data-i18n="knownHint">Label matching clusters with family names such as CEN178, CentO or Cereba.</span>
+          </div>
+          <div>
+            <label for="truth_bed" data-i18n="truthBed">Reference / Truth BED</label>
+            <div class="row">
+              <input id="truth_bed" type="text" class="input-box" placeholder=".bed / .bed.gz" />
+              <button type="button" class="btn" onclick="pickOption('truth_bed','bed')" data-i18n="browse">Browse…</button>
+              <button type="button" class="btn clear-path" onclick="document.getElementById('truth_bed').value=''" aria-label="Clear">✕</button>
+            </div>
+            <span class="muted" data-i18n="truthHint">Gold bars mark reference intervals on portraits and repeat barcodes.</span>
+          </div>
+          <div>
+            <label for="signal_track" data-i18n="signalTrack">Experimental Signal Track</label>
+            <div class="row">
+              <input id="signal_track" type="text" class="input-box" placeholder=".bedGraph / .bg / .tsv / .txt / .gz" />
+              <button type="button" class="btn" onclick="pickOption('signal_track','track')" data-i18n="browse">Browse…</button>
+              <button type="button" class="btn clear-path" onclick="document.getElementById('signal_track').value=''" aria-label="Clear">✕</button>
+            </div>
+            <div class="row">
+              <label for="signal_label" data-i18n="signalLabel">Y-axis label</label>
+              <input id="signal_label" type="text" class="input-box" value="ChIP/input" placeholder="CENH3 ChIP/input" />
+            </div>
+          </div>
+          <div class="cross-option hidden">
+            <label for="gene_dist" data-i18n="geneDistance">Nuclear Gene Distance Matrix</label>
+            <div class="row">
+              <input id="gene_dist" type="text" class="input-box" placeholder=".npz" disabled />
+              <button type="button" class="btn" onclick="pickOption('gene_dist','npz')" data-i18n="browse" disabled>Browse…</button>
+              <button type="button" class="btn clear-path" onclick="document.getElementById('gene_dist').value=''" aria-label="Clear" disabled>✕</button>
+            </div>
+            <span class="muted" data-i18n="geneHint">Compare gene and repeat distances in Figure 8B and run a Mantel test with 9,999 permutations.</span>
+          </div>
+          <div class="cross-option hidden">
+            <label class="row"><input id="normalize_chroms" type="checkbox" disabled />
+              <span data-i18n="normalizeChroms">Normalize homologous chromosome names</span>
+            </label>
+            <span class="muted" data-i18n="normalizeHint">Group chr01, Chr1 and 1 as Chr1. Enable only for equivalent chromosomes.</span>
+          </div>
+        </div>
+      </details>
+      <div id="homolog-warning" role="status" class="name-warning hidden"></div>
+
       <!-- CPU Hardware-Capped Slider + RUN -->
       <div class="row-between" style="padding-top:11px;border-top:1px solid var(--card-border);">
         <div style="flex:1;min-width:240px;display:flex;flex-direction:column;gap:5px;">
@@ -549,6 +632,24 @@
         btnBatchFolder: "📁 Import Entire Folder...",
         btnClearList: "Clear",
         subCrossList: "Hold Ctrl/Cmd or Shift in the file dialog to import dozens of FASTAs at once. ★ marks reference.",
+        advancedOptions: "⚙️ Advanced Options",
+        sensitivity: "Alignment Sensitivity",
+        standard: "Standard (asm20, fast)",
+        sensitive: "Sensitive (short-seed k=11, divergent TEs)",
+        browse: "Browse…",
+        knownLibrary: "Known Repeat Library",
+        knownHint: "Label matching clusters with family names such as CEN178, CentO or Cereba.",
+        truthBed: "Reference / Truth BED",
+        truthHint: "Gold bars mark reference intervals on portraits and repeat barcodes.",
+        signalTrack: "Experimental Signal Track",
+        signalLabel: "Y-axis label",
+        geneDistance: "Nuclear Gene Distance Matrix",
+        geneHint: "Compare gene and repeat distances in Figure 8B and run a Mantel test with 9,999 permutations.",
+        normalizeChroms: "Normalize homologous chromosome names",
+        normalizeHint: "Group chr01, Chr1 and 1 as Chr1. Enable only for equivalent chromosomes.",
+        noHomologs: "No chromosome names match across the input FASTAs, so synteny is unavailable.",
+        tryNormalize: "For equivalent names such as Chr01 and chr1, enable “Normalize homologous chromosome names” in Advanced Options and rerun.",
+        checkNames: "Check the FASTA names. Advanced Options → Normalize homologous chromosome names handles Chr01 and chr1, but cannot match these inputs.",
         lblCpuSelect: "CPU Cores to Use",
         cpuCapFmt: "(1 – {max} cores · capped at this computer's hardware max)",
         cpuSelectedFmt: "{val} / {max} CPUs",
@@ -623,6 +724,24 @@
         btnBatchFolder: "📁 一次导入整个文件夹...",
         btnClearList: "清空",
         subCrossList: "在弹出的文件夹窗口中按住 Ctrl/Command 或 Shift 可一次多选几十个基因组导入；★ 为参考系。",
+        advancedOptions: "⚙️ 高级分析与论文出图选项",
+        sensitivity: "比对灵敏度",
+        standard: "标准（asm20，快速）",
+        sensitive: "高灵敏度（短种子 k=11，适合分化较大的转座元件）",
+        browse: "浏览…",
+        knownLibrary: "已知重复序列库",
+        knownHint: "为匹配的重复簇标注 CEN178、CentO 或 Cereba 等家族名称。",
+        truthBed: "参照着丝粒区间（BED）",
+        truthHint: "在肖像图和重复条形码上用金色横条标出参照区间。",
+        signalTrack: "实验信号轨道",
+        signalLabel: "纵轴标签",
+        geneDistance: "核基因距离矩阵",
+        geneHint: "图 8B 对比核基因与重复序列距离，并进行 9,999 次置换的 Mantel 检验。",
+        normalizeChroms: "标准化同源染色体名称",
+        normalizeHint: "将 chr01、Chr1 和 1 统一为 Chr1。请先确认染色体对应关系。",
+        noHomologs: "输入的 FASTA 之间没有名称匹配的染色体，无法绘制共线性图。",
+        tryNormalize: "若 Chr01 和 chr1 等名称对应同一条染色体，请在高级分析与论文出图选项中勾选“标准化同源染色体名称”后重新运行。",
+        checkNames: "请核对 FASTA 记录名。高级选项中的“标准化同源染色体名称”可统一 Chr01 和 chr1 等写法，但无法将本批名称配对。",
         lblCpuSelect: "指定 CPU 核心数",
         cpuCapFmt: "（可选 1 – {max} 核 · 已自动锁定本机最高可用 CPU 上限）",
         cpuSelectedFmt: "{val} / {max} 核",
@@ -679,11 +798,12 @@
 
     const FIGURES = [
       { id: "dual_scan", stepUnlock: 1, crossOnly: false, vbH: 284, title_en: "Figure 1 · Whole-Chromosome Dual-Signal Localization Scan", title_zh: "图 1 · 全染色体双信号着丝粒定位扫描图", guide_en: "Matches Manuscript Fig. 1B–C: Fine gray trace shows raw 15-mer redundancy across the uncropped chromosome. Colored curve shows CentAtom's centromere-specific signal (monomer-gated in satellite mode; local contrast in retrotransposon mode), and dashed lines mark the refined centromere boundaries.", guide_zh: "对应论文主图 Fig. 1B–C：浅灰细线展示整条未裁剪染色体的原始 15-mer 冗余度；彩色主曲线展示 CentAtom 着丝粒特异信号（卫星模式为单体门控得分，逆转座子模式为局部自相似对比度），黄色高亮区与虚线标示自动精修的物理边界。" },
-      { id: "locus_portrait", stepUnlock: 4, crossOnly: false, cliRendered: true, vbH: 438, title_en: "Figure 2 · Single-Locus k-mer Self-Similarity & Structural Portrait", title_zh: "图 2 · 单染色体 45° 三角自相似热图与四轨精细画像", guide_en: "Rendered directly by the CentAtom plotting engine (identical to centatom plot output in locus_portraits/): (A) 45°-rotated triangular k-mer TF-IDF cosine self-similarity heatmap (Lag in Mb), (B) raw window score and 3-segment changepoint fit, (C) zoomed subfamily repeat barcode, and (D) per-atom dJC scatter with running median and IQR ribbon.", guide_zh: "由 CentAtom 绘图引擎直接渲染（与 centatom plot 输出的 locus_portraits/ 完全一致）：四轨展示 (A) 45° 旋转等腰直角三角 k-mer TF-IDF 自相似热图（纵轴 Lag Mb）、(B) 原始窗口得分与三段变点拟合、(C) 放大亚家族条形码及 (D) 单原子 dJC 散点与中位数/IQR 阴影带。" },
-      { id: "spacing_spec", stepUnlock: 4, crossOnly: false, cliRendered: true, vbH: 276, title_en: "Figure 3 · Canonical 12-mer Monomer Periodicity Spectrum", title_zh: "图 3 · 规范 12-mer 串联单体周期谱", guide_en: "Rendered directly by the CentAtom plotting engine (identical to centatom plot output fig6b_monomer_periodicity): plots 1-bp resolution canonical 12-mer self-spacing spectrum (50–400 bp). Only produced when tandem satellites make up ≥10% of assigned bp and show a significant periodicity peak.", guide_zh: "由 CentAtom 绘图引擎直接渲染（与 centatom plot 输出的 fig6b_monomer_periodicity 完全一致）：以 1 bp 分辨率统计规范 12-mer 自间距（50–400 bp）。仅当串联卫星重复占已分配碱基比例 ≥10% 且存在显著单体周期峰时生成。" },
+      { id: "locus_portrait", stepUnlock: 4, crossOnly: false, cliRendered: true, vbH: 438, title_en: "Figure 2 · Single-Locus k-mer Self-Similarity & Structural Portrait", title_zh: "图 2 · 单染色体 45° 三角自相似热图与结构肖像图", guide_en: "Rendered directly by the CentAtom plotting engine (identical to centatom plot output in locus_portraits/): (A) 45°-rotated triangular k-mer TF-IDF cosine self-similarity heatmap (Lag in Mb), (B) raw window score and 3-segment changepoint fit, (C) zoomed subfamily repeat barcode, and (D) per-atom dJC scatter with running median and IQR ribbon. An overlapping experimental track appears in C, shifting the barcode and divergence to D and E.", guide_zh: "由 CentAtom 绘图引擎直接渲染（与 centatom plot 输出的 locus_portraits/ 完全一致）：四轨展示 (A) 45° 旋转等腰直角三角 k-mer TF-IDF 自相似热图（纵轴 Lag Mb）、(B) 原始窗口得分与三段变点拟合、(C) 放大亚家族条形码及 (D) 单原子 dJC 散点与中位数/IQR 阴影带。若实验信号与该区间重叠，C 轨显示实验信号，条形码与分化度顺延至 D、E 轨。" },
+      { id: "spacing_spec", stepUnlock: 4, crossOnly: false, cliRendered: true, vbH: 276, title_en: "Figure 3 · Canonical 12-mer Monomer Periodicity Spectrum", title_zh: "图 3 · 规范 12-mer 串联单体周期谱", guide_en: "Rendered directly by the CentAtom plotting engine (identical to centatom plot output fig6b_monomer_periodicity): plots 1-bp resolution canonical 12-mer self-spacing spectrum (50–400 bp, expanding to 2,000 bp for longer periods). Only produced when tandem satellites make up ≥10% of assigned bp and show a significant periodicity peak.", guide_zh: "由 CentAtom 绘图引擎直接渲染（与 centatom plot 输出的 fig6b_monomer_periodicity 完全一致）：以 1 bp 分辨率统计规范 12-mer 自间距（50–400 bp，长周期可扩展至 2,000 bp）。仅当串联卫星重复占已分配碱基比例 ≥10% 且存在显著单体周期峰时生成。" },
       { id: "barcodes", stepUnlock: 3, crossOnly: false, vbH: 306, title_en: "Figure 4 · Non-Overlapping Physical Repeat Architecture", title_zh: "图 4 · 碱基级零重叠重复序列物理架构图", guide_en: "Matches Manuscript Fig. 3A–B & centatom plot Fig. 4: Shows 340-column physical repeat architecture to scale across all chromosomes, or switch to an individual chromosome to inspect its mean dJC strip and per-subfamily spatial tracks.", guide_zh: "对应论文主图 Fig. 3A–B 与 centatom plot 图 4：在「全部染色体」视图下按统一物理比例尺对比各染色体亚家族结构及逆转座子含量；切换单条染色体可查看局部散度热图条带及各重复簇独立轨道。" },
       { id: "div_hist", stepUnlock: 3, crossOnly: false, vbH: 304, title_en: "Figure 5 · Repeat Divergence & Recent-Burst Landscape", title_zh: "图 5 · 重复序列物理散度与近期扩增景观图", guide_en: "Matches centatom plot Fig. 1 & Fig. S1C: (A) Physical repeat mass spectrum with an explicit ≥0.10 overflow bin across Jukes–Cantor divergence (dJC), highlighting recent expansion/homogenization at dJC ≤ 0.03; (B) Per-chromosome young fraction (≤0.03), median dJC, and dominant repeat cluster.", guide_zh: "对应 centatom plot 主图 1 与 Fig. S1C：(A) 真实物理碱基质量堆叠谱，最右一箱包含全部 dJC ≥ 0.10 的原子（浅绿阴影标示 dJC ≤ 0.03 年轻扩增/同质化区间）；(B) 各染色体年轻序列占比（%）、中位 dJC 与主导重复簇汇总。" },
       { id: "onion_2d", stepUnlock: 4, crossOnly: false, vbH: 308, title_en: "Figure 6 · Center-to-Edge Spatial Divergence & Age-Band Composition", title_zh: "图 6 · 中心至边缘空间散度梯度与年龄带组成图", guide_en: "Matches centatom plot Fig. 5: (A) Medians of per-core bp-weighted mean dJC and 25%–75% interquartile shaded ribbons across 20 relative core bins (−50% to +50%) for SAT and REP, with the middle 20% compared to the outer 10% on each side for paired cores; (B) Stacked Young (≤0.03), Mid (0.03–0.08), and Old (>0.08) bp composition with overlaid SAT share curve.", guide_zh: "完全对齐 centatom plot 主图 5 双栏风格：(A) 沿 −50% 至 +50% 共 20 个相对位置窗口绘制带数据点与 25%–75% 四分位阴影带的 SAT / REP 中位 dJC 曲线，每个核心按覆盖 bp 加权，比较中间 20% 与两端各 10%，仅汇总中心和边缘均有覆盖的配对核心；(B) 各位置窗口内年轻（≤0.03）、中等（0.03–0.08）、古老（>0.08）序列占比堆叠柱及 SAT 占比虚线。" },
+      { id: "signal_overview", stepUnlock: 4, crossOnly: false, cliRendered: true, title_en: "Figure 6c · Signal Track Overview", title_zh: "图 6c · 实验信号与重复结构总览", guide_en: "Experimental signal and the physical repeat barcode share genomic coordinates. Dashed boundaries mark the inferred core. Only the finest bins per locus are shown.", guide_zh: "实验信号和重复条形码共用基因组坐标。虚线标出精修核心区边界，各基因座仅展示分辨率最高的窗口。" },
       { id: "synteny_pan", stepUnlock: 4, crossOnly: true, cliRendered: true, vbH: 318, title_en: "Figure 7 · Pan-Centromere Tree, Midpoint-Aligned Synteny & Divergence", title_zh: "图 7 · 泛着丝粒进化树、中心对齐共线性与散度微谱", guide_en: "Rendered directly by the CentAtom plotting engine (identical to centatom plot output in pangenome_synteny/): combines (A) repeat-distance UPGMA tree, (B) midpoint-aligned physical repeat barcodes joined by reciprocal-best collinear/inversion Bézier ribbons, and (C) shared-scale unnormalized physical dJC histograms.", guide_zh: "由 CentAtom 绘图引擎直接渲染（与 centatom plot 输出的 pangenome_synteny/ 完全一致）：三联展示 (A) 重复距离 UPGMA 树、(B) 中心对齐物理条形码与互为最佳共线性/倒位贝塞尔丝带、(C) 同尺度未归一化真实物理碱基散度直方图。" },
       { id: "turnover_mantel", stepUnlock: 4, crossOnly: true, vbH: 306, title_en: "Figure 8 · Bidirectional Repeat Turnover Flux & Pairwise Concordance", title_zh: "图 8 · 双向序列周转通量与成对距离一致性图", guide_en: "Matches Manuscript Fig. 5E, G & centatom plot Fig. 3 (Cross-Species mode only): (A) Bidirectional sequence destruction (−) and creation (+) solved via within-cluster partial flow with net-change diamonds (◆); (B) Pearson r uses all valid within-chromosome pairs. Without independent gene distances this compares Repeat L1 and Partial-flow OT. Only the plotted dots are sampled above 240 pairs.", guide_zh: "对应论文主图 Fig. 5E, G 与 centatom plot 图 3（跨物种/泛基因组专属）：(A) 簇内最小费用流解出的双向丢失（−）与新增（+）通量及净变化菱形标点（◆）；(B) 按染色体汇总有效配对并计算 Pearson r。无独立基因距离时比较 Repeat L1 和 Partial-flow OT 两种重复距离。超过 240 对时仅散点抽样显示。" }
     ];
@@ -700,6 +820,7 @@
       dual_scan: 0,
       locus_portrait: 0,
       spacing_spec: 0,
+      signal_overview: 0,
       barcodes: 0,
       div_hist: 0,
       onion_2d: 0,
@@ -793,7 +914,7 @@
     }
 
     // ================= NATIVE DIALOGS WITH INSTANT FEEDBACK & GUARD =================
-    async function callDialog(dialogMode, initialDir = "") {
+    async function callDialog(dialogMode, initialDir = "", fileKind = "fasta") {
       if (dialogBusy) return { busy: true };
       dialogBusy = true;
       showBannerMsg(I18N[lang].msgOpeningDialog);
@@ -801,7 +922,7 @@
         const res = await fetch("/api/dialog", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: dialogMode, initial_dir: initialDir })
+          body: JSON.stringify({ mode: dialogMode, initial_dir: initialDir, file_kind: fileKind })
         });
         if (res.ok) return await res.json();
         return { error: `HTTP ${res.status}` };
@@ -809,6 +930,17 @@
         return { unreachable: true, error: String(err) };
       } finally {
         dialogBusy = false;
+      }
+    }
+
+    async function pickOption(id, kind) {
+      const input = document.getElementById(id);
+      const data = await callDialog("single_file", input.value.trim(), kind);
+      if (data.files?.length) input.value = data.files[0].path;
+      if (data.error) {
+        const banner = document.getElementById("error-banner");
+        banner.textContent = data.error;
+        banner.classList.remove("hidden");
       }
     }
 
@@ -958,12 +1090,18 @@
       document.getElementById("mode-cross").classList.toggle("active", m === "cross");
       document.getElementById("box-single").classList.toggle("hidden", m !== "single");
       document.getElementById("box-cross").classList.toggle("hidden", m !== "cross");
+      document.querySelectorAll(".cross-option").forEach(el => {
+        el.classList.toggle("hidden", m !== "cross");
+        el.querySelectorAll("button, input").forEach(control => control.disabled = m !== "cross");
+      });
       document.getElementById("mode-hint").textContent = m === "single" ? I18N[lang].modeSingleHint : I18N[lang].modeCrossHint;
       renderFigureStream();
     }
 
     function setLang(l) {
       lang = l;
+      document.documentElement.lang = l;
+      document.querySelectorAll(".clear-path").forEach(el => el.setAttribute("aria-label", I18N[lang].btnClearList));
       document.getElementById("lang-en").classList.toggle("active", l === "en");
       document.getElementById("lang-zh").classList.toggle("active", l === "zh");
       document.querySelectorAll("[data-i18n]").forEach(el => {
@@ -997,6 +1135,13 @@
       const payload = {
         mode,
         threads: selectedCpu,
+        sensitivity: document.getElementById("sensitivity").value,
+        annotate_lib: document.getElementById("annotate_lib").value.trim(),
+        truth_bed: document.getElementById("truth_bed").value.trim(),
+        signal_track: document.getElementById("signal_track").value.trim(),
+        signal_label: document.getElementById("signal_label").value.trim() || "ChIP/input",
+        gene_dist: mode === "cross" ? document.getElementById("gene_dist").value.trim() : "",
+        normalize_chroms: mode === "cross" && document.getElementById("normalize_chroms").checked,
         fasta: document.getElementById("single-fasta").value.trim(),
         fastas: crossGenomes.map(g => g.path),
         ref_fasta: (crossGenomes.find(g => g.ref) || crossGenomes[0] || {}).path || "",
@@ -1190,7 +1335,7 @@
     function getPlotLocusOptions(plotId) {
       if (!liveData) return [];
       const fmtOpt = c => (c === "ALL" ? I18N[lang].allChrsOpt : c);
-      if (plotId === "locus_portrait" || plotId === "spacing_spec" || plotId === "synteny_pan") {
+      if (liveData.cli_figures?.[plotId]) {
         const arr = liveData.cli_figures?.[plotId] || [];
         return arr.length > 1 ? arr.map(e => fmtOpt(e.label)) : [];
       }
@@ -1293,6 +1438,7 @@
       const isPanGenome = mode === "cross" && !!liveData && (liveData.n_samples || 0) >= 2;
       return FIGURES.filter(f => {
         if (f.crossOnly && !isPanGenome) return false;
+        if (f.id === "signal_overview" && !liveData.cli_figures?.signal_overview?.length) return false;
         return f.stepUnlock <= unlockedStep;
       });
     }
@@ -1300,6 +1446,12 @@
     function renderFigureStream() {
       const visible = getVisibleFigures();
       const stream = document.getElementById("figure-stream");
+      const mismatch = mode === "cross" && liveData?.n_samples >= 2 && liveData.n_homologous_chroms === 0;
+      const hint = mismatch ? I18N[lang].noHomologs + " " +
+        (liveData.can_normalize_homologs ? I18N[lang].tryNormalize : I18N[lang].checkNames) : "";
+      const banner = document.getElementById("homolog-warning");
+      banner.textContent = hint;
+      banner.classList.toggle("hidden", !mismatch);
       if (!liveData) {
         document.getElementById("fig-count-lbl").textContent = I18N[lang].figCountFmt.replace("{n}", 0);
         stream.className = "stream-1col";
@@ -1352,6 +1504,8 @@
               </div>
               <div class="muted" style="font-size:11px;padding-top:2px;">${I18N[lang].cliRenderedNote}</div>
             `;
+          } else if (fig.id === "synteny_pan" && mismatch) {
+            bodyHtml = `<div class="name-warning" data-empty="1">${escapeHtml(hint)}</div>`;
           } else {
             bodyHtml = `
               <div class="svg-frame">
@@ -1375,7 +1529,7 @@
                 ${locusSelectHtml}
                 ${interactiveControls}
                 <div style="position:relative;">
-                  <button type="button" class="btn btn-secondary" style="padding:5px 9px;" onclick="toggleExportMenu(event, '${fig.id}')">${I18N[lang].btnExport}</button>
+                  <button type="button" class="btn btn-secondary" style="padding:5px 9px;" ${fig.cliRendered && !liveData.cli_figures?.[fig.id]?.length ? "disabled" : ""} onclick="toggleExportMenu(event, '${fig.id}')">${I18N[lang].btnExport}</button>
                   <div id="exp-menu-${fig.id}" class="exp-menu hidden">
                     <button type="button" class="exp-item" onclick="${exportFn}('${fig.id}', 'svg')"><strong>SVG</strong><span class="muted">Editable Vector</span></button>
                     <button type="button" class="exp-item" onclick="${exportFn}('${fig.id}', 'pdf')"><strong>PDF</strong><span class="muted">Type-42 Vector</span></button>
@@ -1623,6 +1777,9 @@
         // Matches Manuscript Fig. 3A-B & centatom plot Fig. 4 dual-strip view
         const bcIdx = selectedLocusIdx.barcodes || 0;
         const detList = liveData?.barcode_detail_list || [];
+        const referenceBars = (detail, x, y, width) => (detail.reference || []).map(([a, b]) =>
+          `<line x1="${x + a * width}" x2="${x + b * width}" y1="${y}" y2="${y}" stroke="#8C510A" stroke-width="2"/>`
+        ).join("");
         const singleDet = (bcIdx > 0 && detList.length) ? detList[Math.min(bcIdx - 1, detList.length - 1)] : null;
 
         if (singleDet) {
@@ -1673,6 +1830,8 @@
             <text x="128" y="90.5" text-anchor="end" font-family="Arial" font-size="10" font-weight="bold" fill="#0f172a">Channel</text>
             <rect x="${X0}" y="78" width="${W}" height="18" fill="#ebeff2"/>
             ${compRects}
+            ${referenceBars(singleDet, X0, 100, W)}
+            ${singleDet.reference?.length ? '<text x="128" y="103" text-anchor="end" font-family="Arial" font-size="9" fill="#8C510A">Reference</text>' : ''}
             <rect x="${X0}" y="78" width="${W}" height="18" fill="none" stroke="#0f172a" stroke-width="0.65"/>
             <text x="${X1 + 7}" y="90.5" font-family="Arial" font-size="9.3" font-weight="bold" fill="#0f172a">${coreSize(singleDet.core_mb)}</text>
 
@@ -1706,6 +1865,7 @@
               rows += `<rect x="${sx.toFixed(2)}" y="${y}" width="${sw.toFixed(2)}" height="${bh}" fill="${slotColor(s.slot ?? (s.ch === 'SAT' ? 0 : 3), pal)}"/>`;
             });
             rows += `<rect x="${X0}" y="${y}" width="${fullW.toFixed(2)}" height="${bh}" fill="none" stroke="#0f172a" stroke-width="0.65"/>`;
+            rows += referenceBars(detList[tr.index], X0, y + bh + 2.5, fullW);
             const repNote = tr.rep_kb > 0 ? ` · ${tr.rep_kb} kb REP` : "";
             rows += `<text x="${(X0 + fullW + 6).toFixed(1)}" y="${(y + bh * 0.74).toFixed(1)}" font-family="Arial" font-size="9" fill="#475569">${coreSize(tr.core_mb)}${repNote}</text>`;
           });
@@ -1726,6 +1886,7 @@
               <rect x="98" y="-7" width="10" height="7" fill="${pal.sat2}"/><text x="112" y="-0.5" font-family="Arial" font-size="9" fill="#1e293b">SAT subfamily II</text>
               <rect x="200" y="-7" width="10" height="7" fill="${pal.rep}"/><text x="214" y="-0.5" font-family="Arial" font-size="9" fill="#1e293b">Retrotransposons (REP)</text>
               <rect x="336" y="-7" width="10" height="7" fill="#ebeff2" stroke="#94a3b8" stroke-width="0.5"/><text x="350" y="-0.5" font-family="Arial" font-size="9" fill="#475569">Unassigned</text>
+              ${tracks.some(t => detList[t.index].reference?.length) ? '<line x1="420" x2="432" y1="-4" y2="-4" stroke="#8C510A" stroke-width="2"/><text x="436" y="-0.5" font-family="Arial" font-size="9" fill="#8C510A">Reference</text>' : ''}
             `)}
             ${dg(plotId, "xlab", 275, 290, `<text font-family="Arial" font-size="10.5" fill="#1e293b">${txt(pk("x"), "Refined core coordinate (Mb)")}</text>`, pk("x"))}
           `;

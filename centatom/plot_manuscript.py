@@ -6,7 +6,7 @@ force-stitching unsupported panels):
   1. Physical non-overlapping subfamily repeat barcodes (Manuscript Fig. 3A-B / Fig. S5-S9)
   2. Canonical 12-mer monomer periodicity spectrum (Manuscript Fig. S1; emitted ONLY when
      significant tandem satellite periodicity is present)
-  3. Single-locus 4-track structural portraits with 45-degree rotated k-mer TF-IDF
+  3. Single-locus structural portraits with optional experimental signal, rotated k-mer TF-IDF
      self-similarity triangle, step fit, barcode, and atom dJC scatter/IQR (Manuscript
      Fig. 1D-G / Fig. S14; emitted ONLY when underlying FASTA sequences are accessible)
   4. Pan-centromere UPGMA tree + midpoint-aligned synteny/inversion Bézier ribbons +
@@ -45,7 +45,8 @@ except ImportError:
     from ._numerics import dendrogram, linkage, squareform
 
 from .fast_kmer import canonical_kmers, tfidf_matrix
-from .io_utils import SequenceSource, load_sequences, portrait_keys, portrait_window, read_fasta, read_tsv
+from .io_utils import (SequenceSource, load_sequences, portrait_keys, portrait_window, read_fasta,
+                       read_scan_profiles, read_tsv)
 
 _ARIAL_PATHS = (
     "/System/Library/Fonts/Supplemental/Arial.ttf",
@@ -261,6 +262,105 @@ def _collect_locus_meta(atomize_dir: Path, refine_dir: Path | None, core_extents
     return meta
 
 
+def _locus_pages(keys, stem, only_stem=None):
+    """Use the same locus order and pagination for full runs and Studio exports."""
+    keys = portrait_keys(keys, limit=None)
+    for first in range(0, len(keys), 12):
+        name = stem if len(keys) <= 12 else f"{stem}_p{first // 12 + 1}"
+        if only_stem is None or only_stem == name:
+            page = keys[first:first + 12]
+            ncols = 1 if len(page) <= 4 else 2
+            yield name, page, math.ceil(len(page) / ncols), ncols
+
+
+def _reference_spans(truth, key):
+    sample, chrom = key
+    return truth.get(f"{sample}/{chrom}", truth.get(f"{sample}_{chrom}", truth.get(chrom, ())))
+
+
+def _reference_iou(core, spans):
+    # Overlapping reference intervals contribute each base at most once.
+    left, right = core
+    covered = overlap = last = 0
+    for start, end in sorted(spans):
+        start = max(start, last)
+        covered += max(0, end - start)
+        overlap += max(0, min(right, end) - max(left, start))
+        last = max(last, end)
+    return overlap / (right - left + covered - overlap)
+
+
+def render_whole_chrom_scan_if_profiles_present(
+    refine_dir, core_extents, truth_intervals, output, *, chromosomes=None, formats=None,
+    signal_tracks=None, signal_label="ChIP/input",
+):
+    """Compare redundancy and the active localization score over the measured record."""
+    summary_path = refine_dir / "refine_summary.tsv"
+    if not summary_path.is_file():
+        return
+    summary = {(r["sample"], r["chrom"]): r for r in read_tsv(summary_path)
+               if not chromosomes or r["chrom"] in chromosomes}
+    profiles = read_scan_profiles(refine_dir, summary.keys() & core_extents.keys())
+    for stem, page, rows, cols in _locus_pages(profiles, "fig0_whole_chrom_scan"):
+        with plt.rc_context(_PUB_RC):
+            height = 1.91 * rows + 0.48
+            fig = plt.figure(figsize=(7.4 if cols == 1 else 9.6, height))
+            grid = fig.add_gridspec(rows, cols, left=0.09, right=0.98, top=1 - 0.45 / height,
+                                    bottom=0.75 / height, hspace=0.60, wspace=0.24)
+            legend = {}
+            for i, key in enumerate(page):
+                ax = fig.add_subplot(grid[i])
+                profile, info = profiles[key], summary[key]
+                mode = info.get("selected_mode") or "auto"
+                c0, c1 = core_extents[key]
+                x = [(int(r["start0"]) + int(r["end0"])) / 2e6 for r in profile]
+                x = [int(profile[0]["start0"]) / 1e6, *x, int(profile[-1]["end0"]) / 1e6]
+                color, label = {
+                    "satellite": ("#1D4ED8", "Monomer-gated satellite score"),
+                    "te": ("#C86D51", "Local similarity contrast"),
+                }.get(mode, ("#1D4ED8", "Active score"))
+                ax.axvspan(c0 / 1e6, c1 / 1e6, color="#FEF3C7", lw=0, zorder=0)
+                for boundary in (c0, c1):
+                    ax.axvline(boundary / 1e6, color="#475569", lw=0.65, ls="--", zorder=1)
+                for values, name, col, width in (
+                    ([r.get("redundancy") for r in profile], "15-mer redundancy", "#94A3B8", 0.65),
+                    ([r.get("active_score") or r.get("score") for r in profile], label, color, 1.25),
+                ):
+                    y = np.array([float(v) if v else np.nan for v in values])
+                    if not np.isfinite(y).any():
+                        continue
+                    peak = np.nanmax(y)
+                    if peak > 0:
+                        y /= peak
+                    line, = ax.plot(x, np.r_[y[0], y, y[-1]], color=col, lw=width, label=name)
+                    legend[name] = line
+                legend["Refined core"] = patches.Patch(facecolor="#FEF3C7", label="Refined core")
+                snr = f'{float(info["snr"]):.2f}' if info.get("snr") else "NA"
+                details = f"{mode}   ·   {c0 / 1e6:g}–{c1 / 1e6:g} Mb   ·   SNR {snr}"
+                spans = _reference_spans(truth_intervals, key)
+                if spans:
+                    details += f"   ·   IoU {_reference_iou((c0, c1), spans):.2f}"
+                    for a, b in spans:
+                        legend["Reference"], = ax.plot(
+                            [a / 1e6, b / 1e6], [0.96, 0.96], transform=ax.get_xaxis_transform(),
+                            color="#8C510A", lw=2.2, solid_capstyle="butt", label="Reference",
+                        )
+                ax.set_title(f"{chr(65 + i)}   {key[0]} / {key[1]}", loc="left", pad=15)
+                ax.text(0, 1.04, details, transform=ax.transAxes, va="bottom", color="#475569", fontsize=7.4)
+                ax.set_xlim(int(info["start0"]) / 1e6, int(info["end0"]) / 1e6)
+                low, high = ax.get_ylim()
+                if low < -0.06:
+                    ax.axhline(0, color="#CBD5E1", lw=0.6, zorder=0)
+                ax.set_ylim(min(low, -0.04), max(high, 1.16))
+                ax.yaxis.set_major_locator(plt.MaxNLocator(nbins=4))
+                ax.set_ylabel("Normalized score")
+                ax.set_xlabel("Genomic position (Mb)", labelpad=1.5)
+                _despine(ax)
+            fig.legend(handles=list(legend.values()), loc="lower center", ncol=len(legend),
+                       columnspacing=1.25, handlelength=1.7)
+            _save_pub(fig, output / stem, formats)
+
+
 # ==============================================================================
 # 1. Manuscript Fig. 3A-B / Fig. S5-S9: Physical Non-Overlapping Repeat Barcodes
 # ==============================================================================
@@ -275,7 +375,7 @@ def render_repeat_architecture_figure(
         return
     cmap, leg_handles = _build_subfamily_colormap(cores, cluster_labels)
     if truth_intervals:
-        leg_handles.append(Line2D([0], [0], color="#0F172A", lw=1.5, label="Reference interval"))
+        leg_handles.insert(0, Line2D([0], [0], color="#8C510A", lw=1.5, label="Reference interval"))
 
     samples_set = {s for s, _ in cores}
     multi_sample = len(samples_set) >= 2
@@ -318,12 +418,11 @@ def render_repeat_architecture_figure(
                         rep_bp += bp
                 ax.add_patch(patches.Rectangle((0.0, yt - 0.28), span_u, 0.56, facecolor="none", edgecolor="#0F172A", lw=0.48))
 
-                sample, chrom = key
-                t_spans = truth_intervals.get(f"{sample}/{chrom}", truth_intervals.get(f"{sample}_{chrom}", truth_intervals.get(chrom, ())))
-                for ts0, te0 in t_spans:
+                for ts0, te0 in _reference_spans(truth_intervals, key):
                     ds = max(0.0, (ts0 - c0) / unit_div)
                     de = min(span_u, max(ds, (te0 - c0) / unit_div))
-                    ax.plot([ds, de], [yt - 0.37, yt - 0.37], color="#0F172A", lw=1.4)
+                    if de > ds:
+                        ax.plot([ds, de], [yt - 0.37, yt - 0.37], color="#8C510A", lw=1.4)
 
                 if sat_bp >= rep_bp and rep_bp >= 5_000:
                     note = f"{int(round(rep_bp / 1e3))} kb REP"
@@ -405,12 +504,11 @@ def render_repeat_architecture_figure(
                         rep_bp += bp
                 ax.add_patch(patches.Rectangle((0.0, yt - 0.28), span_u, 0.56, facecolor="none", edgecolor="#0F172A", lw=0.45))
 
-                sample, _ = key
-                t_spans = truth_intervals.get(f"{sample}/{chrom}", truth_intervals.get(f"{sample}_{chrom}", ()))
-                for ts0, te0 in t_spans:
+                for ts0, te0 in _reference_spans(truth_intervals, key):
                     ds = max(0.0, (ts0 - c0) / unit_div)
                     de = min(span_u, max(ds, (te0 - c0) / unit_div))
-                    ax.plot([ds, de], [yt - 0.37, yt - 0.37], color="#0F172A", lw=1.35)
+                    if de > ds:
+                        ax.plot([ds, de], [yt - 0.37, yt - 0.37], color="#8C510A", lw=1.35)
 
                 if sat_bp >= rep_bp and rep_bp >= 5_000:
                     note = f"{int(round(rep_bp / 1e3))} kb REP"
@@ -446,7 +544,6 @@ def render_monomer_periodicity_if_present(
     cores: dict,
     atomize_dir: Path,
     output: Path,
-    max_lag: int = 400,
     *, formats=None,
 ) -> None:
     """Emit monomer periodicity spectrum ONLY when tandem satellites represent >=10% of assigned bp."""
@@ -458,21 +555,22 @@ def render_monomer_periodicity_if_present(
     if not lib_fa.is_file():
         return
 
-    counts = np.zeros(max_lag - 49, dtype=np.float64)
+    max_scan_lag = 2000
+    counts = np.zeros(max_scan_lag - 49, dtype=np.float64)
     for name, seq in read_fasta(lib_fa):
         if len(seq) < 60:
             continue
         weight = 3.0 if "_SAT_" in name else 0.4
-        codes = canonical_kmers(seq[:30_000], 12)
+        codes = canonical_kmers(seq[:50_000], 12)
         valid = np.flatnonzero(codes >= 0)
         if valid.size < 20:
             continue
         order = valid[np.argsort(codes[valid], kind="stable")]
         diffs = np.diff(order)
         same = codes[order[1:]] == codes[order[:-1]]
-        lags_hit = diffs[same & (diffs >= 50) & (diffs <= max_lag)]
+        lags_hit = diffs[same & (diffs >= 50) & (diffs <= max_scan_lag)]
         if lags_hit.size:
-            counts += weight * np.bincount(lags_hit - 50, minlength=max_lag - 49)
+            counts += weight * np.bincount(lags_hit - 50, minlength=len(counts))
 
     if counts.sum() <= 0:
         return
@@ -482,9 +580,40 @@ def render_monomer_periodicity_if_present(
     if peak_val < max(12.0, 3.5 * med_val):
         return
 
-    dom_lag = int(55 + np.argmax(smoothed[5:]))
-    norm_y = smoothed / peak_val
-    lags_x = np.arange(50, max_lag + 1)
+    # A single sharp peak produces three equal smoothed bins. Report the
+    # measured spacing, centering exact ties within the local plateau.
+    pk_idx = 5 + int(np.argmax(smoothed[5:]))
+    left = max(5, pk_idx - 2)
+    local = counts[left:pk_idx + 3]
+    maxima = np.flatnonzero(local == local.max())
+    dom_lag = 50 + left + int(maxima[len(maxima) // 2])
+    meta = lib_fa.with_name("centatom_lib_meta.tsv")
+    library_periods = []
+    if meta.is_file():
+        library_periods = [float(r.get("period_bp") or 0) for r in read_tsv(meta)
+                           if r.get("channel") == "SAT"]
+    lags = np.arange(50, max_scan_lag + 1)
+    long_peaks = lags[(lags > 360) & (smoothed >= 0.25 * peak_val)
+                      & (smoothed >= np.r_[0, smoothed[:-1]]) & (smoothed >= np.r_[smoothed[1:], 0])
+                      & (counts > 0)]
+
+    # Short-monomer harmonics should not determine the horizontal scale.
+    max_period_seen = dom_lag
+    for period in (*long_peaks, *library_periods):
+        if period <= 360:
+            continue
+        multiple = round(period / dom_lag)
+        if dom_lag <= 200 and multiple >= 2 and abs(period - multiple * dom_lag) <= max(8, 0.06 * period):
+            continue
+        max_period_seen = max(max_period_seen, period)
+    display_max_lag = 400
+    if max_period_seen > 220:
+        display_max_lag = min(2000, math.ceil(max_period_seen * 2.15 / 100) * 100)
+    lags_x = lags[:display_max_lag - 49]
+    visible = smoothed[:len(lags_x)]
+    norm_y = visible / visible.max()
+    span = display_max_lag - 50
+    right_side = dom_lag > 50 + 0.64 * span
 
     with plt.rc_context(_PUB_RC):
         fig, ax = plt.subplots(figsize=(6.6, 3.0))
@@ -495,7 +624,8 @@ def render_monomer_periodicity_if_present(
         ax.annotate(
             f"Dominant monomer: {dom_lag} bp",
             xy=(dom_lag, norm_y[dom_lag - 50]),
-            xytext=(min(max_lag - 95, dom_lag + 16), 0.90),
+            xytext=(dom_lag + (-0.05 if right_side else 0.05) * span, 0.90),
+            ha="right" if right_side else "left",
             fontsize=7.6,
             fontweight="bold",
             color="#0F172A",
@@ -503,13 +633,14 @@ def render_monomer_periodicity_if_present(
             arrowprops={"arrowstyle": "->", "color": "#475569", "lw": 0.7},
         )
         dimer = dom_lag * 2
-        if dimer <= max_lag and norm_y[dimer - 50] >= 0.12:
+        if dimer <= display_max_lag and norm_y[dimer - 50] >= 0.12:
             ax.axvline(dimer, color="#0EA5E9", ls=":", lw=0.8)
             ax.text(
-                dimer + 5, min(0.76, float(norm_y[dimer - 50]) + 0.10),
-                f"2× dimer ({dimer} bp)", fontsize=7.1, color="#0369A1",
+                dimer + 0.018 * span, min(0.76, float(norm_y[dimer - 50]) + 0.10),
+                ha="left", va="bottom",
+                s=f"2× dimer ({dimer} bp)", fontsize=7.1, color="#0369A1",
             )
-        ax.set_xlim(50, max_lag)
+        ax.set_xlim(50, display_max_lag)
         ax.set_ylim(0.0, 1.12)
         ax.set_xlabel("Canonical 12-mer self-spacing lag (bp)")
         ax.set_ylabel("Normalized spacing density")
@@ -519,8 +650,149 @@ def render_monomer_periodicity_if_present(
 
 
 # ==============================================================================
-# 3. Manuscript Fig. 1D-G / Fig. S14: Single-Locus 4-Track Structural Portraits
+# 3. Manuscript Fig. 6D and Fig. S14: Experimental signal and locus portraits
 # ==============================================================================
+def _signal_bins(tracks, key, start, end):
+    if not tracks:
+        return []
+    sample, chrom = key
+    for candidate in (key, (None, f"{sample}/{chrom}"), (None, f"{sample}_{chrom}"), (None, chrom)):
+        if candidate in tracks:
+            return [(max(a, start), min(b, end), value) for a, b, value in tracks[candidate]
+                    if b > start and a < end]
+    return []
+
+
+def _signal_aware_window(signal_tracks, key, s0, s1, c0, c1,
+                         max_span_bp=12_000_000, max_distance_bp=8_000_000):
+    """Keep the repeat core and nearby displaced enrichment on the same genomic axis."""
+    w0, w1 = portrait_window(s0, s1, c0, c1)
+    bins = _signal_bins(signal_tracks, key, s0, s1)
+    max_val = max((v for _, _, v in bins), default=0)
+    if max_val <= 0:
+        return w0, w1
+
+    # A stronger peak elsewhere on the chromosome must not mask a local domain.
+    nearby = [(a, b, v) for a, b, v in bins if b >= c0 - max_distance_bp and a <= c1 + max_distance_bp]
+    local_max = max((v for _, _, v in nearby), default=0)
+    if local_max <= 0:
+        return w0, w1
+    if local_max >= 2:
+        threshold = max(2.0, 0.20 * local_max)
+    else:
+        window_peak = max((v for a, b, v in bins if b > w0 and a < w1), default=0)
+        if window_peak < local_max < 1.5 * window_peak:
+            return w0, w1
+        threshold = 0.50 * local_max
+
+    left = min(a for a, _, v in nearby if v >= threshold)
+    right = max(b for _, b, v in nearby if v >= threshold)
+    if left >= w0 and right <= w1:
+        return w0, w1
+    new_w0 = max(s0, min(w0, left - 350_000))
+    new_w1 = min(s1, max(w1, right + 350_000))
+    if new_w1 - new_w0 <= max_span_bp:
+        return new_w0, new_w1
+    return w0, w1
+
+
+def _plot_experimental_signal(ax, bins, label, core):
+    """Keep bedGraph values on measured intervals, breaking the trace across gaps."""
+    teal = "#0F766E"
+    starts, ends, values = np.asarray(bins, dtype=float).T
+    if np.all(ends - starts == 1):
+        x, y = starts / 1e6, values
+    else:
+        x = np.column_stack((starts, ends)).ravel() / 1e6
+        y = np.repeat(values, 2)
+        gaps = 2 * (1 + np.flatnonzero(starts[1:] > ends[:-1]))
+        if gaps.size:
+            x, y = np.insert(x, gaps, np.nan), np.insert(y, gaps, np.nan)
+    peak = values.max()
+    ax.fill_between(x, 0, y, color=teal, alpha=0.20, lw=0)
+    ax.plot(x, y, color=teal, lw=0.85, marker="." if len(x) == 1 else None)
+    if peak > 1.5 and values.min() < 1.2:
+        ax.axhline(1, color="#64748B", ls="--", lw=0.65)
+    for boundary in core:
+        ax.axvline(boundary / 1e6, color="#0F172A", lw=0.75, ls="--")
+    left = starts[values.argmax()] / 1e6 > np.mean(ax.get_xlim())
+    fold = "×" if any(word in label.lower() for word in ("/", "fold", "enrichment", "ratio")) else ""
+    ax.text(0.015 if left else 0.985, 0.96, f"Peak {peak:.1f}{fold}", transform=ax.transAxes,
+            ha="left" if left else "right", va="top", fontsize=7.4, fontweight="bold", color=teal,
+            bbox=dict(boxstyle="round,pad=0.23", fc="white", ec="none", alpha=0.9))
+    ax.set_ylabel(label, fontsize=7.4)
+    ax.yaxis.set_major_locator(plt.MaxNLocator(nbins=3))
+    low, high = min(0, values.min()), max(0, peak)
+    if high > low:
+        ax.set_ylim(low - 0.06 * (high - low), high + 0.26 * (high - low))
+    _despine(ax)
+
+
+def _core_barcode(ax, atoms, core, cmap):
+    c0, c1 = core
+    box = ((c0 / 1e6, 0.10), (c1 - c0) / 1e6, 0.80)
+    ax.add_patch(patches.Rectangle(*box, facecolor=_UNASSIGNED_BG, edgecolor="none"))
+    for start, end, _, _, cluster, channel in atoms:
+        left, right = max(c0, start), min(c1, end)
+        if right > left:
+            ax.add_patch(patches.Rectangle((left / 1e6, 0.10), (right - left) / 1e6, 0.80,
+                                           facecolor=_atom_color(cluster, channel, cmap), edgecolor="none"))
+    ax.add_patch(patches.Rectangle(*box, facecolor="none", edgecolor="#0F172A", lw=0.55))
+    ax.set_yticks([0.5], ["Repeats"], fontsize=7.4)
+    ax.tick_params(left=False)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+
+
+def render_signal_track_overview(cores, core_extents, cluster_labels, refine_dir, signal_tracks, output,
+                                 *, signal_label="ChIP/input", formats=None, only_stem=None):
+    """Align measured signal and physical repeat assignments on one genomic axis."""
+    bounds = {}
+    if refine_dir is not None and (refine_dir / "refine_summary.tsv").is_file():
+        bounds = {(r["sample"], r["chrom"]): (int(r["start0"]), int(r["end0"]))
+                  for r in read_tsv(refine_dir / "refine_summary.tsv")}
+    panels = {}
+    for key, (c0, c1) in core_extents.items():
+        start, end = bounds.get(key, (0, math.inf))
+        w0, w1 = _signal_aware_window(signal_tracks, key, start, end, c0, c1)
+        bins = _signal_bins(signal_tracks, key, w0, w1)
+        if bins:
+            if key not in bounds:
+                w0, w1 = min(c0, bins[0][0]), max(c1, max(b for _, b, _ in bins))
+            panels[key] = w0, w1, bins
+    cmap, handles = _build_subfamily_colormap(cores, cluster_labels)
+    for stem, page, rows, cols in _locus_pages(panels, "fig6c_signal_track_overview", only_stem):
+        with plt.rc_context(_PUB_RC):
+            legend_height = 0.20 * math.ceil(len(handles) / 3)
+            height = 2.02 * rows + 0.20 + legend_height
+            fig = plt.figure(figsize=(7.4 if cols == 1 else 9.6, height))
+            grid = fig.add_gridspec(rows, cols, left=0.10, right=0.97, top=1 - 0.3 / height,
+                                    bottom=(0.50 + legend_height) / height, hspace=0.48, wspace=0.30)
+            for i, key in enumerate(page):
+                w0, w1, bins = panels[key]
+                cell = grid[i].subgridspec(2, 1, height_ratios=(3, 1.25), hspace=0.04)
+                ax = fig.add_subplot(cell[0])
+                strip = fig.add_subplot(cell[1], sharex=ax)
+                ax.set_xlim(w0 / 1e6, w1 / 1e6)
+                ax.set_title(f"{chr(65 + i)}   {key[0]} / {key[1]}", loc="left", pad=5)
+                _plot_experimental_signal(ax, bins, signal_label, core_extents[key])
+                ax.tick_params(axis="x", labelbottom=False, bottom=False)
+                strip.axhline(0.5, color="#CBD5E1", lw=0.6, zorder=0)
+                _core_barcode(strip, cores[key], core_extents[key], cmap)
+                left, right = (v / 1e6 for v in core_extents[key])
+                strip.plot([left, left, right, right], [0.06, -0.16, -0.16, 0.06], lw=0.75, color="#334155")
+                strip.text((left + right) / 2, -0.25, "CentAtom core", ha="center", va="top",
+                           fontsize=6.8, color="#334155")
+                strip.set_ylim(-1.05, 1.0)
+                strip.spines["bottom"].set_visible(True)
+                strip.xaxis.set_major_locator(plt.MaxNLocator(nbins=6))
+                strip.set_xlabel("Genomic position (Mb)", labelpad=1.5)
+            if handles:
+                fig.legend(handles=handles, loc="lower center", ncol=3, fontsize=6.8,
+                           handlelength=1.0, columnspacing=1.2)
+            _save_pub(fig, output / stem, formats)
+
+
 def _set_lag_ticks(ax, length_mb):
     # A 45-degree rotation maps genomic separation to half its value on the y axis.
     lags = plt.MaxNLocator(nbins=3, steps=[1, 2, 2.5, 3, 4, 5, 6, 8, 10]).tick_values(0, length_mb)
@@ -540,7 +812,7 @@ def render_locus_portraits_if_sequences_present(
     max_portraits: int = 12,
     threads: int = 1,
     sequence_cache=None,
-    *, locus_key=None, formats=None,
+    *, locus_key=None, formats=None, signal_tracks=None, signal_label="ChIP/input",
 ) -> None:
     locus_meta = _collect_locus_meta(atomize_dir, refine_dir, core_extents)
     if not locus_meta:
@@ -571,7 +843,7 @@ def render_locus_portraits_if_sequences_present(
         m = locus_meta[key]
         s0, s1 = m["seq_start0"], m["seq_end0"]
         c0, c1 = m["core_start0"], m["core_end0"]
-        w0, w1 = portrait_window(s0, s1, c0, c1)
+        w0, w1 = _signal_aware_window(signal_tracks, key, s0, s1, c0, c1)
         if w1 - w0 < 5_000:
             continue
         sources.append(SequenceSource(key[0], key[1], m["fasta_path"], m["record"], w0, w1))
@@ -586,9 +858,10 @@ def render_locus_portraits_if_sequences_present(
         for src, win_seq in load_sequences(sources, sequence_cache):
             key = src.sample, src.chrom
             yield (src, win_seq, core_extents[key], cores[key], locus_meta[key]["mode"],
-                   fine_by_key[key], coarse_by_key[key])
+                   fine_by_key[key], coarse_by_key[key], _signal_bins(signal_tracks, key, src.start0, src.end0))
 
-    common = cmap, cluster_labels, truth_intervals, portraits_dir, formats or _OUTPUT_FORMATS, locus_key is None
+    common = (cmap, cluster_labels, truth_intervals, portraits_dir, formats or _OUTPUT_FORMATS,
+              locus_key is None, signal_label)
     # Single-file PyInstaller Windows engines unpack _MEIPASS per spawned process;
     # keep frozen portable builds in-process to avoid multi-worker extraction overhead.
     if threads == 1 or len(sources) < 4 or getattr(sys, "frozen", False):
@@ -613,10 +886,11 @@ def _triangle_cells(edges, similarity, vmin):
     return vertices, values[keep]
 
 
-def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_dir, formats, rasterize_dense=True):
+def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_dir, formats,
+                      rasterize_dense, signal_label):
     # Batch CLI plots retain their compact dense layers. Individual Studio
     # exports keep every triangle cell, colour-bar patch and scatter point editable.
-    for src, win_seq, (c0, c1), atoms, mode_str, fine_rows, coarse_rows in records:
+    for src, win_seq, (c0, c1), atoms, mode_str, fine_rows, coarse_rows, bins in records:
         w0, w1 = src.start0, src.end0
         seq_len = len(win_seq)
         if seq_len < 5_000:
@@ -666,11 +940,12 @@ def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_
             loc_cls_bp[cls] += bp
 
         with plt.rc_context(_PUB_RC):
-            fig = plt.figure(figsize=(7.4, 5.4))
+            rasterized = rasterize_dense and not bins
+            fig = plt.figure(figsize=(7.4, 6.2 if bins else 5.4))
+            ratios = [2.00, 0.72, 0.78, 0.34, 0.92] if bins else [2.05, 0.78, 0.34, 0.96]
             loc_gs = gridspec.GridSpec(
-                4, 1, figure=fig,
-                height_ratios=[2.05, 0.78, 0.34, 0.96],
-                hspace=0.34,
+                len(ratios), 1, figure=fig, height_ratios=ratios,
+                hspace=0.40 if bins else 0.34,
                 left=0.10, right=0.97, top=0.95, bottom=0.12,
             )
 
@@ -679,7 +954,7 @@ def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_
             norm_s = Normalize(vmin=vmin, vmax=vmax, clip=True)
             pc = PolyCollection(
                 polys, array=vals, cmap=_SIM_CMAP, norm=norm_s,
-                edgecolors="none", antialiased=False, rasterized=rasterize_dense,
+                edgecolors="none", antialiased=False, rasterized=rasterized,
             )
             ax_tri.add_collection(pc)
             ax_tri.plot([w0_mb, 0.5 * (w0_mb + w1_mb), w1_mb], [0.0, 0.5 * L_mb, 0.0], color="#334155", lw=0.55)
@@ -695,16 +970,17 @@ def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_
                 ax_tri.spines[sp].set_visible(False)
 
             win_kb = max(1, int(round(win_bp / 1000.0)))
-            ax_tri.text(
-                0.01, 0.95,
-                f"CentAtom single-locus output: {src.sample} {src.chrom} ({win_kb} kb k-mer self-similarity)",
-                transform=ax_tri.transAxes, fontsize=8.0, fontweight="bold", color="#0F172A", va="top",
-            )
+            title = f"{src.sample} {src.chrom} ({win_kb} kb k-mer self-similarity)"
+            if bins:
+                ax_tri.set_title(title, loc="left", pad=5, color="#0F172A")
+            else:
+                ax_tri.text(0.01, 0.95, f"CentAtom single-locus output: {title}", transform=ax_tri.transAxes,
+                            fontsize=8.0, fontweight="bold", color="#0F172A", va="top")
             _panel_badge(ax_tri, "A", x=-0.09, y=0.94)
 
             cax = ax_tri.inset_axes([0.75, 0.76, 0.21, 0.085])
             cb = fig.colorbar(pc, cax=cax, orientation="horizontal")
-            if not rasterize_dense:
+            if not rasterized:
                 cb.solids.set_rasterized(False)
             cb.outline.set_linewidth(0.5)
             cb.ax.tick_params(labelsize=6.6, length=2.0, width=0.5)
@@ -724,18 +1000,25 @@ def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_
 
             if p_rows:
                 px = np.array([0.5 * (int(r["start0"]) + int(r["end0"])) / 1e6 for r in p_rows])
-                praw = np.array([float(r.get("active_score") or r.get("score") or r.get("redundancy") or 0.0) for r in p_rows])
-                pfit = np.array([float(r.get("segment_mean") or r.get("smoothed_score") or r.get("score") or 0.0) for r in p_rows])
+                praw = np.array([float(r.get("active_score") or r.get("score") or r.get("redundancy") or np.nan)
+                                 for r in p_rows])
+                pfit = np.array([float(r.get("segment_mean") or r.get("smoothed_score") or np.nan) for r in p_rows])
                 ax_sig.plot(px, praw, color="#8C96A0", lw=0.55, zorder=2)
-                ax_sig.plot(px, pfit, color="#0F172A", lw=1.05, zorder=3)
-                ymin, ymax = float(min(praw.min(), pfit.min())), float(max(praw.max(), pfit.max()))
+                if bins and f_rows and f_rows[0].get("segment_mean"):
+                    edges = [int(r["start0"]) / 1e6 for r in f_rows] + [int(f_rows[-1]["end0"]) / 1e6]
+                    ax_sig.stairs([float(r["segment_mean"]) for r in f_rows], edges, baseline=None,
+                                  color="#0F172A", lw=1.05, zorder=3)
+                elif np.isfinite(pfit).any():
+                    ax_sig.plot(px, pfit, color="#0F172A", lw=1.05, zorder=3)
+                levels = np.r_[praw, pfit]
+                ymin, ymax = (np.nanmin(levels), np.nanmax(levels)) if np.isfinite(levels).any() else (0, 1)
             else:
                 ymin, ymax = 0.0, 1.0
             yr = max(ymax - ymin, 1e-3)
             ax_sig.axvline(c_l, color="#0F172A", lw=0.75, ls="--", zorder=4)
             ax_sig.axvline(c_r, color="#0F172A", lw=0.75, ls="--", zorder=4)
 
-            t_spans = truth_intervals.get(f"{src.sample}/{src.chrom}", truth_intervals.get(f"{src.sample}_{src.chrom}", truth_intervals.get(src.chrom, ())))
+            t_spans = _reference_spans(truth_intervals, (src.sample, src.chrom))
             if t_spans:
                 y_bar = ymax + 0.14 * yr
                 for ts0, te0 in t_spans:
@@ -746,44 +1029,44 @@ def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_
 
             ax_sig.set_xlim(w0_mb, w1_mb)
             ax_sig.xaxis.set_major_locator(plt.MaxNLocator(nbins=6))
-            ax_sig.set_ylabel("Redundancy" if mode_str == "satellite" else "Score")
-            ax_sig.set_xlabel("Candidate region coordinate (Mb)", fontsize=7.4, labelpad=1.2)
+            ax_sig.set_ylabel("Score" if bins or mode_str != "satellite" else "Redundancy")
             _despine(ax_sig)
             _panel_badge(ax_sig, "B", x=-0.09, y=0.98)
 
-            # Panel C (exact Manuscript Fig. 1F: Zoomed Core Subfamily Barcode)
-            ax_atom = fig.add_subplot(loc_gs[2])
-            ax_atom.add_patch(patches.Rectangle((c_l, 0.10), c_r - c_l, 0.80, facecolor=_UNASSIGNED_BG, edgecolor="none"))
-            for s0, e0, _, _, cluster, channel in atoms:
-                a0, a1 = max(c0, s0) / 1e6, min(c1, e0) / 1e6
-                if a1 > a0:
-                    ax_atom.add_patch(patches.Rectangle((a0, 0.10), a1 - a0, 0.80, facecolor=_atom_color(cluster, channel, cmap), edgecolor="none"))
-            ax_atom.add_patch(patches.Rectangle((c_l, 0.10), c_r - c_l, 0.80, facecolor="none", edgecolor="#0F172A", lw=0.55))
+            zoom_from = ax_sig
+            if bins:
+                ax_sig.tick_params(axis="x", labelbottom=False)
+                zoom_from = fig.add_subplot(loc_gs[2], sharex=ax_sig)
+                _plot_experimental_signal(zoom_from, bins, signal_label, (c0, c1))
+                _panel_badge(zoom_from, "C", x=-0.09, y=0.98)
+                # Draw tick labels above the zoom lines, which can cross several ticks for a displaced peak.
+                zoom_from.set_zorder(3)
+                for tick in zoom_from.get_xticklabels():
+                    tick.set_bbox(dict(facecolor="white", edgecolor="none", pad=0.3))
+            zoom_from.set_xlabel("Candidate region coordinate (Mb)", fontsize=7.4, labelpad=1.2)
+
+            ax_atom = fig.add_subplot(loc_gs[-2])
+            _core_barcode(ax_atom, atoms, (c0, c1), cmap)
             ax_atom.set_xlim(c_l, c_r)
             ax_atom.set_ylim(0.0, 1.0)
-            ax_atom.set_yticks([0.5])
-            ax_atom.set_yticklabels(["Repeats"], fontsize=7.4)
             ax_atom.set_xticks([])
-            for sp in ("top", "right", "bottom", "left"):
-                ax_atom.spines[sp].set_visible(False)
-            ax_atom.tick_params(left=False)
-            _panel_badge(ax_atom, "C", x=-0.09, y=0.90)
+            _panel_badge(ax_atom, "D" if bins else "C", x=-0.09, y=0.90)
 
             inv = fig.transFigure.inverted()
             for xb in (c_l, c_r):
-                pt1 = inv.transform(ax_sig.transData.transform((xb, ax_sig.get_ylim()[0])))
+                pt1 = inv.transform(zoom_from.transData.transform((xb, zoom_from.get_ylim()[0])))
                 pt2 = inv.transform(ax_atom.transData.transform((xb, 0.90)))
                 fig.lines.append(Line2D([pt1[0], pt2[0]], [pt1[1], pt2[1]], transform=fig.transFigure, color="#64748B", lw=0.55, ls=":"))
 
-            # Panel D (exact Manuscript Fig. 1G: Atom dJC Scatter + Running Median & IQR Ribbon)
-            ax_djc = fig.add_subplot(loc_gs[3])
+            # Atom dJC scatter and bp-weighted running median and IQR
+            ax_djc = fig.add_subplot(loc_gs[-1])
             if atoms:
                 mids = np.array([0.5 * (a[0] + a[1]) / 1e6 for a in atoms])
-                djcs = np.array([min(0.14, a[3]) for a in atoms])
+                djcs = np.array([a[3] for a in atoms])
                 bps = np.array([max(1.0, float(a[2])) for a in atoms])
                 cols = [_atom_color(a[4], a[5], cmap) for a in atoms]
                 sizes = np.clip(bps / 900.0, 1.8, 15.0)
-                ax_djc.scatter(mids, djcs, s=sizes, c=cols, alpha=0.45, edgecolors="none", rasterized=rasterize_dense, zorder=2)
+                ax_djc.scatter(mids, djcs, s=sizes, c=cols, alpha=0.45, edgecolors="none", rasterized=rasterized, zorder=2)
 
                 c_span_mb = max(1e-4, c_r - c_l)
                 grid_x = np.linspace(c_l + 0.02 * c_span_mb, c_r - 0.02 * c_span_mb, 60)
@@ -807,7 +1090,8 @@ def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_
                         q75_y.append(np.nan)
                 ax_djc.fill_between(grid_x, q25_y, q75_y, color="#0F172A", alpha=0.12, edgecolor="none", zorder=3)
                 ax_djc.plot(grid_x, med_y, color="#0F172A", lw=1.2, zorder=4)
-                y_ceil = min(0.145, max(0.06, float(np.nanmax(q75_y) * 1.25) if np.isfinite(q75_y).any() else 0.12))
+                y_ceil = max(0.06, float(djcs.max()) * 1.06,
+                             float(np.nanmax(q75_y) * 1.25) if np.isfinite(q75_y).any() else 0.12)
             else:
                 y_ceil = 0.12
 
@@ -816,10 +1100,10 @@ def _render_portraits(records, cmap, cluster_labels, truth_intervals, portraits_
             ax_djc.xaxis.set_major_locator(plt.MaxNLocator(nbins=6))
             ax_djc.set_ylim(0.0, y_ceil)
             ax_djc.yaxis.set_major_locator(plt.MaxNLocator(nbins=4))
-            ax_djc.set_ylabel("Divergence")
+            ax_djc.set_ylabel("Divergence (dJC)" if bins else "Divergence")
             ax_djc.set_xlabel("Refined centromere coordinate (Mb)")
             _despine(ax_djc)
-            _panel_badge(ax_djc, "D", x=-0.09, y=0.98)
+            _panel_badge(ax_djc, "E" if bins else "D", x=-0.09, y=0.98)
 
             # Locus legend
             top_local = [c for c, _ in loc_cls_bp.most_common(4)]
@@ -1041,9 +1325,9 @@ def render_pangenome_synteny_if_applicable(
                 ax_mb.plot([0.0, d_edges[-1]], [y_base, y_base], color="#CBD5E1", lw=0.35, zorder=1)
                 tot_u = sum(a[2] for a in cores[key]) / unit_div
                 tot_txt = f"{int(round(tot_u))} kb" if use_kb else f"{tot_u:.2f} Mb"
-                if overflow:
-                    tot_txt = f"{tot_u} {unit_lbl}"
-                ax_mb.text(0.099, y_base + 3.5, tot_txt, ha="right", va="center", fontsize=6.1, color="#1E293B")
+                ax_mb.text(0.096 if overflow else d_edges[-1] - 0.002, y_base + 5.8, tot_txt,
+                           ha="right", va="top", fontsize=6.1, color="#1E293B",
+                           bbox=dict(boxstyle="square,pad=0.1", fc="white", ec="none", alpha=0.78))
 
             # Reciprocal-best TF-IDF synteny & inversion Bézier ribbons between adjacent rows
             if M_tiles.nnz > 0:

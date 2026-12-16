@@ -172,7 +172,8 @@ try {
         if (-not $Done) { throw "GUI cross-species smoke test timed out!" }
         $Pl = Invoke-RestMethod -Uri "http://127.0.0.1:$GuiPort/api/payload" -Method Get -TimeoutSec 5
         if (-not $Pl.payload -or $Pl.payload.n_cores -lt 2) { throw "GUI /api/payload failed to return cores!" }
-        $FirstPortrait = $Pl.payload.cli_figures.portraits[0].stem
+        $FirstPortrait = $Pl.payload.cli_figures.locus_portrait[0].stem
+        if (-not $FirstPortrait) { throw "No locus_portrait stem returned in cli_figures!" }
         $SvgUri = "http://127.0.0.1:$GuiPort/api/figure_file?path=" + [Uri]::EscapeDataString($FirstPortrait) + "&fmt=svg"
         $SvgRes = Invoke-WebRequest -Uri $SvgUri -Method Get -TimeoutSec 15 -UseBasicParsing
         if ($SvgRes.StatusCode -ne 200 -or $SvgRes.Content -notmatch "<svg") { throw "On-demand vector SVG export failed!" }

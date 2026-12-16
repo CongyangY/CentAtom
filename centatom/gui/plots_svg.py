@@ -20,9 +20,9 @@ from matplotlib.path import Path as MplPath
 import matplotlib.patches as mpatches
 import numpy as np
 
-from ..io_utils import read_tsv
+from ..io_utils import _nat_key, normalize_chrom_name, read_scan_profiles, read_tsv
 from ..plot import _binned_atoms, _center_edge, _fraction, _weighted_quantile
-from ..plot_manuscript import DJC_UPPER_EDGES, divergence_stacks
+from ..plot_manuscript import DJC_UPPER_EDGES, _reference_spans, divergence_stacks
 
 
 def _safe_float(val, default=0.0):
@@ -642,18 +642,14 @@ def _build_onion_entry(rows_subset, per_core_bins, chrom_id, label):
     return result
 
 
-def _nat_sort_key(text: str):
-    return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", str(text))]
-
-
 def _collect_cli_figures(plot_dir: Path, summary_rows: list[dict], multi_sample: bool) -> dict:
     """Index preview stems and include unrendered loci beyond the CLI representative set."""
-    result = {"locus_portrait": [], "spacing_spec": [], "synteny_pan": []}
+    result = {"locus_portrait": [], "spacing_spec": [], "synteny_pan": [], "signal_overview": []}
     if not plot_dir.is_dir():
         return result
 
     formats = ["png", "pdf", "svg"]
-    ordered = sorted(summary_rows, key=lambda r: (_nat_sort_key(r["chrom"]), _nat_sort_key(r["sample"])))
+    ordered = sorted(summary_rows, key=lambda r: (_nat_key(r["chrom"]), _nat_key(r["sample"])))
     for row in ordered:
         sample, chrom = row["sample"], row["chrom"]
         stem = f"locus_portraits/portrait_{sample}_{chrom}"
@@ -666,6 +662,12 @@ def _collect_cli_figures(plot_dir: Path, summary_rows: list[dict], multi_sample:
         result["spacing_spec"].append({
             "label": "All cores", "stem": "fig6b_monomer_periodicity", "formats": formats,
         })
+    for path in sorted(plot_dir.glob("fig6c_signal_track_overview*.png"), key=lambda p: _nat_key(p.stem)):
+        match = re.fullmatch(r"fig6c_signal_track_overview(?:_p(\d+))?", path.stem)
+        if match and path.is_file():
+            result["signal_overview"].append({
+                "label": f"Page {match[1]}" if match[1] else "All cores", "stem": path.stem, "formats": formats,
+            })
     if multi_sample:
         for chrom in dict.fromkeys(r["chrom"] for r in ordered):
             stem = f"pangenome_synteny/synteny_{chrom}"
@@ -702,24 +704,14 @@ def _sample_scan(profile, chrom_bp):
 
 
 def _refine_payload(refine_dir, rows):
-    profiles = defaultdict(list)
-    for file in ("coarse_window_profiles.tsv.gz", "window_profiles.tsv.gz"):
-        path = refine_dir / file
-        if not path.is_file():
-            continue
-        existing = set(profiles)
-        for p in read_tsv(path):
-            key = p["sample"], p["chrom"]
-            if key not in existing:
-                profiles[key].append(p)
-
+    profiles = read_scan_profiles(refine_dir, ((r["sample"], r["chrom"]) for r in rows))
     n_samples = len({row["sample"] for row in rows})
     scans, table = [], []
     for row in rows:
         sample, chrom = row["sample"], row["chrom"]
         start, end = int(row["refined_start0"]), int(row["refined_end0"])
         chrom_bp = int(row["end0"])
-        profile = profiles[sample, chrom]
+        profile = profiles.get((sample, chrom))
         scans.append({
             "key": f"{sample}/{chrom}", "chrom": f"{sample}/{chrom}" if n_samples > 1 else chrom,
             "locus": f"{sample} {chrom}", "chrom_mb": chrom_bp / 1e6,
@@ -739,7 +731,7 @@ def _refine_payload(refine_dir, rows):
     return {"n_samples": n_samples, "n_cores": len(table), "table_rows": table, "dual_scan_list": scans}
 
 
-def _atom_payload(atom_dir, summary, previous):
+def _atom_payload(atom_dir, summary, previous, truth_intervals=None):
     refined = {(r["sample"], r["chrom"]): r for r in previous["table_rows"]}
     table, per_core, all_atoms = [], {}, []
     for row in summary:
@@ -760,6 +752,7 @@ def _atom_payload(atom_dir, summary, previous):
         atoms = [{
             "start0": int(a["start0"]), "end0": int(a["end0"]), "bp": int(a["bp"]),
             "div_jc": float(a["div_jc"]), "channel": a["channel"], "cluster": a.get("cluster", ""),
+            "family": a.get("known_family", ""),
         } for a in read_tsv(path)] if path.is_file() else []
         per_core[key] = atoms
         all_atoms.extend(atoms)
@@ -787,8 +780,13 @@ def _atom_payload(atom_dir, summary, previous):
         sub_tracks = []
         for name, bp in clusters.most_common(4):
             sub_atoms = [a for a in atoms if (a["cluster"] or a["channel"]) == name]
+            families = Counter()
+            for atom in sub_atoms:
+                if atom["family"]:
+                    families[atom["family"]] += atom["bp"]
+            label_name = f"{name} ({families.most_common(1)[0][0]})" if families else name
             sub_tracks.append({
-                "name": name, "slot": ranks[name], "pct": round(bp / span * 100, 1), "mb": round(bp / 1e6, 3),
+                "name": label_name, "slot": ranks[name], "pct": round(bp / span * 100, 1), "mb": round(bp / 1e6, 3),
                 "segments": _compress_barcode_segments(sub_atoms, c0, c1, span, c0, n_bins=260, rank_map=ranks),
             })
         tracks.append({
@@ -798,6 +796,8 @@ def _atom_payload(atom_dir, summary, previous):
         })
         details.append({
             "chrom": chrom, "label": label, "start_mb": c0 / 1e6, "end_mb": c1 / 1e6, "core_mb": span / 1e6,
+            "reference": [[(max(a, c0) - c0) / span, (min(b, c1) - c0) / span]
+                          for a, b in _reference_spans(truth_intervals or {}, key) if a < c1 and b > c0],
             "segments": _compress_barcode_segments(atoms, c0, c1, span, c0, rank_map=ranks),
             "djc_strip": [round(float(v), 4) if np.isfinite(v) else None for v in strip],
             "sub_tracks": sub_tracks,
@@ -905,7 +905,17 @@ def _turnover_payload(comp_dir, table, unit):
     return {"turnover_groups": groups}
 
 
-def build_studio_payload(outdir: Path, *, stage=None, previous=None) -> dict:
+def _homolog_diagnostics(rows):
+    samples, normalized = defaultdict(set), defaultdict(set)
+    for row in rows:
+        samples[row["chrom"]].add(row["sample"])
+        normalized[normalize_chrom_name(row["chrom"])].add(row["sample"])
+    count = sum(len(ids) >= 2 for ids in samples.values())
+    return {"n_homologous_chroms": count,
+            "can_normalize_homologs": count == 0 and any(len(ids) >= 2 for ids in normalized.values())}
+
+
+def build_studio_payload(outdir: Path, *, stage=None, previous=None, truth_intervals=None) -> dict:
     """Publish a new snapshot without mutating data being served by the HTTP thread."""
     outdir = Path(outdir)
     refine_dir, atom_dir = outdir / "refine", outdir / "atomize"
@@ -913,6 +923,7 @@ def build_studio_payload(outdir: Path, *, stage=None, previous=None) -> dict:
     if previous is None:
         ref = refine_dir / "refine_summary.tsv"
         payload.update(_refine_payload(refine_dir, read_tsv(ref) if ref.is_file() else []))
+        payload.update(_homolog_diagnostics(payload["table_rows"]))
     # Library discovery unlocks no additional visual data.
     if stage in (1, 2):
         return payload
@@ -923,7 +934,8 @@ def build_studio_payload(outdir: Path, *, stage=None, previous=None) -> dict:
             if not payload["table_rows"]:
                 rows = [dict(r, refined_start0=r["start0"], refined_end0=r["end0"]) for r in summary]
                 payload.update(_refine_payload(refine_dir, rows))
-            payload.update(_atom_payload(atom_dir, summary, payload))
+            payload.update(_atom_payload(atom_dir, summary, payload, truth_intervals))
+            payload.update(_homolog_diagnostics(payload["table_rows"]))
     if stage == 3:
         return payload
     table = payload["table_rows"]

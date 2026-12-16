@@ -149,3 +149,64 @@ def test_refine_periods_and_compare_scope_reach_engine(tmp_path, monkeypatch):
     for command, source in (("run", "--fasta"), ("compare", "--atomize-dir")):
         args = parser.parse_args([command, source, "in", "--outdir", "out", "--compare-scope", "homologous"])
         assert cli._compare(args, tmp_path, tmp_path)["homologous_only"]
+
+
+def test_portrait_keys_fill_in_natural_round_robin_order():
+    from centatom.io_utils import portrait_keys
+
+    one = [(f"acc{i}", "Chr2A") for i in range(1, 17)]
+    assert portrait_keys(reversed(one)) == one[:12]
+    mixed = [(f"acc{i}", f"Chr{j}") for j in (1, 2, 3, 4, 10) for i in range(1, 9)]
+    assert portrait_keys(reversed(mixed)) == mixed[::8] + mixed[1::8] + mixed[2:11:8]
+    for limit in (None, 0, -1, 40):
+        assert portrait_keys(reversed(mixed), limit) == mixed
+
+
+def test_run_and_plot_validate_portrait_count_and_signal_file(tmp_path, capsys):
+    for command in (["run", "--fasta", "missing.fa"], ["plot", "--atomize-dir", ".", "--compare-dir", "."]):
+        args = [*command, "--outdir", str(tmp_path / "output")]
+        assert cli.main([*args, "--max-portraits", "-1"]) == 1
+        assert "--max-portraits" in capsys.readouterr().err
+        assert cli.main([*args, "--signal-track", str(tmp_path / "missing.bg")]) == 1
+        assert "--signal-track" in capsys.readouterr().err
+        assert not (tmp_path / "output").exists()
+
+
+def test_run_caches_only_requested_portraits(tmp_path, monkeypatch):
+    from centatom import refine
+
+    sources = [SequenceSource(f"sample{i}", "Chr1", tmp_path / "A.fa", "Chr1") for i in range(16)]
+    monkeypatch.setattr(refine, "refine_sources", lambda *args, **kw: kw["portrait_loci"])
+    for limit, n in [(0, 16), (5, 5)]:
+        args = cli._parser().parse_args(["run", "--fasta", "A.fa", "--outdir", "out",
+                                        "--max-portraits", str(limit)])
+        keys = cli._refine(args, sources, tmp_path, sequence_cache={})
+        assert keys == {(f"sample{i}", "Chr1") for i in range(n)}
+
+
+def test_chromosome_normalization_preserves_records_and_rejects_collisions(tmp_path):
+    import pytest
+    from centatom.io_utils import fasta_sources, load_sequences, normalize_chrom_name, write_fasta
+
+    cases = {"chr01": "Chr1", "Chr1": "Chr1", "chromosome_08": "Chr8", "chromosome-009": "Chr9",
+             "chromosome10": "Chr10", "1A": "Chr1A", "2b": "Chr2B", "chrX": "ChrX", "chr-y": "ChrY",
+             "w": "ChrW", "chr_02a": "Chr2A"}
+    for original, canonical in cases.items():
+        assert normalize_chrom_name(original) == canonical
+    for name in ("scaffold_12", "tig0001", "unplaced_3", "Chr0", "1AB", "chrX_random", "A01"):
+        assert normalize_chrom_name(name) == name
+
+    fasta = tmp_path / "A.fa"
+    write_fasta([("chr01", b"ACG"), ("2b", b"TTC")], fasta)
+    manifest = tmp_path / "panel.tsv"
+    manifest.write_text("sample\tchrom\tfasta_path\nA\tchr01\tA.fa\nA\t2b\tA.fa\n")
+    for flag, path in (("--manifest", manifest), ("--fasta", fasta)):
+        for command in ("run", "refine"):
+            args = [command, flag, str(path), "--outdir", "out"]
+            assert cli._input_sources(cli._parser().parse_args(args))[0].chrom == "chr01"
+            sources = cli._input_sources(cli._parser().parse_args([*args, "--normalize-chroms"]))
+            assert [(s.chrom, s.record, seq) for s, seq in load_sequences(sources)] == [
+                ("Chr1", "chr01", b"ACG"), ("Chr2B", "2b", b"TTC")]
+    write_fasta([("Chr1", b"A"), ("1", b"C")], fasta)
+    with pytest.raises(ValueError, match="collision.*A/Chr1.*Chr1.*and 1"):
+        fasta_sources([fasta], normalize_chroms=True)

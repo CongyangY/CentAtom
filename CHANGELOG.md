@@ -1,6 +1,11 @@
 # Changelog
 
-## 1.2.0 — 2026-12-13
+## 1.2.0 — 2026-12-16
+
+- **Localization and experimental tracks.** `fig0_whole_chrom_scan` shows genome-wide redundancy and localization scores with refined boundaries and optional reference overlap. `--signal-track` and `--signal-label` align continuous ChIP-seq or other bedGraph/TSV data with repeat barcodes in five-track portraits and `fig6c_signal_track_overview`. Each locus uses the finest supplied resolution.
+- **Cohort selection and periodicity.** `--max-portraits` cycles across chromosomes and fills the available slots with additional accessions (12 by default, 0 for all). The canonical 12-mer spectrum resolves peaks from unsmoothed counts and expands to 2,000 bp for long periods.
+- **Desktop Studio Advanced Options.** Configure alignment sensitivity, known repeats, reference BED, experimental signal and gene distances. Studio disambiguates duplicate file stems and diagnoses missing chromosome matches. Optional `--normalize-chroms` in `run` and `refine` and the matching Studio control preserve original FASTA identifiers.
+- **Portable builds.** The Windows smoke test checks the first indexed locus portrait. CI now runs the full suite with SciPy disabled.
 
 - **Portable numerical parity and safety.** The SciPy-free path used by Windows portable builds now matches the regular numerical implementation, including sparse `csr_matrix.mean`. Output-directory checks, stale-success handling and process cleanup protect existing results and distinguish interrupted jobs from completed runs.
 - **Reproducible libraries and comparisons.** Library construction and divergence bins are independent of input order. Two passes over REP chunks bound working memory. Equal-cost partial flows now maximize matched mass. Zero-coverage samples are isolated, and `qc_status` and `branch_conflict` report competing localization evidence.
@@ -21,7 +26,7 @@
 
 ## 1.0.0 — 2026-12-02
 
-Initial public release accompanying the manuscript *"Annotation-free resolution of satellite and retrotransposon centromeres across eukaryotic pangenomes with CentAtom"*.
+Initial public release accompanying the manuscript *"Annotation-free resolution of satellite and retrotransposon centromeres across genomes and pangenomes with CentAtom"*.
 
 ### Highlights
 - **Dual-branch whole-chromosome localization (`centatom refine`)**: Combines monomer-gated tandem satellite detection (80–2,000 bp canonical 12-mer spacing check that rejects short arm microsatellites) with neighborhood 15-mer TF-IDF similarity contrast and three-segment changepoint fitting for retrotransposon-dominated chromosomes.

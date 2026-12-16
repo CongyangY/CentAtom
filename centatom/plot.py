@@ -20,7 +20,7 @@ try:
 except ImportError:
     from ._numerics import dendrogram, linkage, squareform, wilcoxon
 
-from .io_utils import read_tsv, write_tsv
+from .io_utils import load_signal_tracks, read_bed, read_tsv, write_tsv
 
 
 _STYLE = {
@@ -587,12 +587,8 @@ def _bed_intervals(path):
     segments = defaultdict(list)
     if path is None:
         return segments
-    with Path(path).open(encoding="utf-8") as handle:
-        for line in handle:
-            if not line.strip() or line.startswith(("#", "track ", "browser ")):
-                continue
-            chrom, start, end, *_ = line.rstrip().split("\t")
-            segments[chrom].append((int(start), int(end)))
+    for chrom, start, end, _ in read_bed(path):
+        segments[chrom].append((start, end))
     return segments
 
 
@@ -680,27 +676,27 @@ def _plot_strips(age_ax, channel_ax, atoms, extent, cmap):
     return top
 
 
-def _spatial_figure(cores, core_extents, refine_dir, truth_bed, output):
+def _spatial_figure(cores, core_extents, refine_dir, truth, output):
     summary = {}
     profiles = defaultdict(list)
-    if refine_dir is not None:
+    if refine_dir is not None and (refine_dir / "refine_summary.tsv").is_file():
         summary = {(row["sample"], row["chrom"]): row for row in read_tsv(refine_dir / "refine_summary.tsv")
                    if (row["sample"], row["chrom"]) in cores}
+    if summary and (refine_dir / "window_profiles.tsv.gz").is_file():
         for row in read_tsv(refine_dir / "window_profiles.tsv.gz"):
             key = row["sample"], row["chrom"]
             if key in cores:
                 profiles[key].append(row)
-    truth = _bed_intervals(truth_bed)
     keys = list(cores)
     for start in range(0, len(keys), 24):
         page = {key: cores[key] for key in keys[start:start + 24]}
         stem = "fig4_spatial_refinement"
         if len(keys) > 24:
             stem += f"_p{start // 24 + 1}"
-        _spatial_page(page, core_extents, summary, profiles, truth, truth_bed, output, stem)
+        _spatial_page(page, core_extents, summary, profiles, truth or {}, output, stem)
 
 
-def _spatial_page(cores, core_extents, summary, profiles, truth, truth_bed, output, stem):
+def _spatial_page(cores, core_extents, summary, profiles, truth, output, stem):
     ncols = min(len(cores), 4 if len(cores) > 9 else 3)
     nrows = (len(cores) + ncols - 1) // ncols
     height = 2.34 * nrows + 2.43
@@ -757,9 +753,9 @@ def _spatial_page(cores, core_extents, summary, profiles, truth, truth_bed, outp
         title = _panel(panel, _label(key, core_extents)) + (f"  [{mode}]" if mode else "")
         ax.set_title(title, loc="left", pad=4)
         if ref is not None:
-            call = int(ref["refined_start0"]), int(ref["refined_end0"])
+            call = core_extents[key]
             ax.axvspan(call[0] / 1e6, call[1] / 1e6, color="#E4EDF8", linewidth=0, zorder=0)
-            if ref.get("method") == "changepoint":
+            if ref.get("method") == "changepoint" and ref.get("coarse_start0") and ref.get("coarse_end0"):
                 coarse = int(ref["coarse_start0"]) / 1e6, int(ref["coarse_end0"]) / 1e6
                 ax.vlines(coarse, low, high, colors="#7090AA", linestyles="--", linewidth=0.7, zorder=2)
             ax.set_xlim(int(ref["start0"]) / 1e6, int(ref["end0"]) / 1e6)
@@ -771,7 +767,7 @@ def _spatial_page(cores, core_extents, summary, profiles, truth, truth_bed, outp
         for first, last in spans:
             ax.hlines(high + 0.06 * scale_range, first / 1e6, last / 1e6,
                       linewidth=2.5, color="#B98123", alpha=0.85, zorder=5)
-        if truth_bed is not None and ref is not None:
+        if truth and ref is not None:
             qc = "IoU = NA | err = NA"
             if len(spans) == 1:
                 iou, error = _boundary_metrics(call, spans[0])
@@ -931,6 +927,12 @@ def _gradient_figure(cores, core_extents, output):
 
 _FIGURE_GUIDE = """# How to read the CentAtom figures | CentAtom 图表导读
 
+## Fig. 0 · Whole-chromosome dual-signal scan | 全染色体双信号定位扫描图
+
+Gray shows raw 15-mer redundancy. Blue shows the monomer-gated satellite score and terracotta shows local similarity contrast in TE mode. Each trace is scaled to its positive peak, retaining negative contrast. Dashed lines bound the refined core. The gold bar marks the supplied reference. IoU measures overlap with the union of its intervals. SNR comes from refinement. Score heights are relative within a locus.
+
+灰线为原始 15-mer 冗余度，蓝线为经单体周期筛选的卫星重复评分，红褐线为转座元件模式下的局部相似性对比度。各曲线按自身正峰值归一化，保留负值。虚线标记精修边界，金色横条为外部参照。IoU 表示精修区间与参照区间并集的交并比，SNR 为精修信噪比。
+
 ## Fig. 1 · Repeat divergence landscape | 重复序列分化景观
 
 **A.** Each chromosome panel shows mass assigned to each dJC bin in megabases. Colored stacks show the mean mass per cluster, and hatched stacks denote the SAT channel. Thin lines, the dark line and its shaded band show per-core total mass, its median and its interquartile range. A `≥` bin retains the high-divergence tail. If at least 65% of assigned bp have `dJC ≤ 0.06`, the main range is capped at 0.12 to expand the early peak. The highlighted band marks `dJC ≤ 0.03`. Annotations are medians of per-core summaries.
@@ -975,9 +977,15 @@ With one reference interval and an inferred core, **IoU** is intersection width 
 
 ## Fig. 6 · Physical repeat architecture & monomer periodicity | 物理结构条形码与单体周期谱
 
-`fig6_repeat_architecture` renders exact non-overlapping base-pair repeat intervals across each refined centromere core, distinguishing top tandem satellite (`SAT`) subfamilies and nested retrotransposon (`REP`) insertions. When tandem satellites with significant 12-mer self-spacing periodicity are present, `fig6b_monomer_periodicity` reports the normalized canonical 12-mer lag spectrum (`50–400 bp`).
+`fig6_repeat_architecture` renders non-overlapping base-pair repeat intervals across each core, distinguishing tandem satellite (`SAT`) subfamilies and nested retrotransposon (`REP`) insertions. When tandem satellites show significant 12-mer periodicity, `fig6b_monomer_periodicity` displays the normalized spacing spectrum from 50 to 400 bp, extending to 2,000 bp for long periods.
 
 `fig6_repeat_architecture` 按物理坐标绘制零重叠重复序列结构条形码，区分主要卫星亚家族与嵌套逆转座子岛；当存在显著串联卫星周期信号时，同步生成 `fig6b_monomer_periodicity` 规范 12-mer 自间距单体周期谱。
+
+## Fig. 6c · Experimental signal and repeat composition | 实验信号与重复组成
+
+`fig6c_signal_track_overview` aligns the finest available bins of `--signal-track` with the physical repeat barcode. The bracket marks the inferred core. Overlapping signal also appears in portrait panel C, moving the barcode and divergence to D and E. Use `--signal-label` to name the measured quantity.
+
+总览图将同一基因座分辨率最高的实验信号与重复序列条形码按基因组坐标对齐，括号标出精修核心区。肖像图的 C 轨展示重叠信号，条形码与分化度顺延至 D、E 轨。实验富集峰与重复序列边界可能不同。
 
 ## Single-Locus Portraits (`locus_portraits/`) & Pan-Centromere Synteny (`pangenome_synteny/`) | 单基因座肖像与泛着丝粒共线性主图
 
@@ -988,6 +996,7 @@ With one reference interval and an inferred core, **IoU** is intersection width 
 
 - `--figure-formats png,pdf,svg`: Select any comma-separated subset of `png` (300 DPI), `pdf` (editable Type-42 Arial vector), and `svg` (editable Arial `<text>`). Defaults to `png,pdf`.
 - `--no-locus-portraits` / `--portrait-chromosomes`: Skip per-locus self-similarity portraits (`locus_portraits/`) on very large genomes to save runtime, or restrict portraits to specific comma-separated chromosomes.
+- `--max-portraits` limits portraits to 12 by default, cycling through chromosomes. Use 0 to render all.
 
 """
 
@@ -1015,10 +1024,13 @@ def plot_results(
     *,
     refine_dir=None,
     truth_bed=None,
+    signal_track=None,
+    signal_label="ChIP/input",
     chromosomes=None,
     formats=("png", "pdf"),
     locus_portraits: bool = True,
     portrait_chromosomes=None,
+    max_portraits=12,
     threads=1,
     sequence_cache=None,
     gui_preview: bool = False,
@@ -1030,6 +1042,8 @@ def plot_results(
         render_monomer_periodicity_if_present,
         render_pangenome_synteny_if_applicable,
         render_repeat_architecture_figure,
+        render_signal_track_overview,
+        render_whole_chrom_scan_if_profiles_present,
     )
 
     if threads < 1:
@@ -1062,6 +1076,7 @@ def plot_results(
 
     multi_sample = len({sample for sample, _ in cores}) >= 2
     truth_intervals = _bed_intervals(truth_bed)
+    signal_tracks = load_signal_tracks(signal_track) if signal_track else {}
 
     global _OUTPUT_FORMATS
     prev_plot_formats = _OUTPUT_FORMATS
@@ -1078,9 +1093,15 @@ def plot_results(
                 if multi_sample:
                     _distance_figure(compare_dir, output, chromosomes)
                     _flux_figure(compare_dir, output, cores, cluster_labels)
-                _spatial_figure(cores, core_extents, refine_dir, truth_bed, output)
+                _spatial_figure(cores, core_extents, refine_dir, truth_intervals, output)
                 _gradient_figure(cores, core_extents, output)
+            if refine_dir is not None:
+                render_whole_chrom_scan_if_profiles_present(refine_dir, core_extents, truth_intervals, output,
+                                                            chromosomes=chromosomes, formats=fmt_tuple)
 
+        if signal_tracks:
+            render_signal_track_overview(cores, core_extents, cluster_labels, refine_dir, signal_tracks, output,
+                                         signal_label=signal_label, formats=fmt_tuple)
         if any(cores.values()):
             if not preview:
                 render_repeat_architecture_figure(cores, core_extents, cluster_labels, truth_intervals, output)
@@ -1090,7 +1111,8 @@ def plot_results(
                 p_extents = {k: v for k, v in core_extents.items() if k[1] in portrait_chrom_set} if portrait_chrom_set else core_extents
                 render_locus_portraits_if_sequences_present(
                     p_cores, p_extents, cluster_labels, atomize_path, refine_dir, truth_intervals, output,
-                    threads=threads, sequence_cache=sequence_cache,
+                    threads=threads, sequence_cache=sequence_cache, max_portraits=max_portraits,
+                    signal_tracks=signal_tracks, signal_label=signal_label,
                 )
             if multi_sample:
                 render_pangenome_synteny_if_applicable(

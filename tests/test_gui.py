@@ -277,6 +277,10 @@ def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
 
     notes = shared_out / "plot" / "notes.txt"
     notes.write_text("keep this")
+    stale = [notes.parent / name for name in ("fig4_spatial_refinement_p2.svg", "fig0_whole_chrom_scan.pdf",
+                                             "fig0_whole_chrom_scan_p1.png", "fig6c_signal_track_overview_p2.png")]
+    for path in stale:
+        path.touch()
     # Run #2: Re-use the EXACT SAME shared_out (Run_01)!
     state.start_job({
         "mode": "single",
@@ -294,6 +298,7 @@ def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
     p2 = state.payload_snapshot()["payload"]
     assert st2["payload_version"] == 10
     assert notes.read_text() == "keep this"
+    assert not any(p.exists() for p in stale)
     portraits = p2["cli_figures"]["locus_portrait"]
     assert [p["label"] for p in portraits] == ["Chr1", "Chr2"]
     for item in portraits:
@@ -333,7 +338,12 @@ def test_studio_html_has_no_synthetic_data_and_marks_cli_figures():
     )
     for token in forbidden:
         assert token not in text, f"Unexpected hardcoded placeholder token {token!r} in studio.html"
-    assert text.count("cliRendered: true") == 3
+    assert text.count("cliRendered: true") == 4
+    assert 'id: "signal_overview"' in text and "liveData.cli_figures?.signal_overview?.length" in text
+    assert 'id="advanced-options"' in text and "高级分析与论文出图选项" in text
+    for field in ("sensitivity", "annotate_lib", "truth_bed", "signal_track", "signal_label",
+                  "gene_dist", "normalize_chroms"):
+        assert f'id="{field}"' in text and f'{field}:' in text
 
 
 def test_gui_figure_file_endpoint_when_permitted(tmp_path):
@@ -449,6 +459,12 @@ def test_gui_local_post_and_dotted_locus_exports(tmp_path, monkeypatch):
         for source in ("http://example.org", "null", "http://127.0.0.1:9999"):
             assert b"403 Forbidden" in post(url, host, source, {})
         assert b"403 Forbidden" in post(url, "example.org", "http://example.org", {})
+    monkeypatch.setattr(gui, "open_native_dialog", lambda mode, initial, kind: {"file_kind": kind})
+    for kind in ("bed", "track", "npz", "fasta"):
+        body = {"file_kind": kind} if kind != "fasta" else {}
+        answer = post("/api/dialog", host, "http://" + host, body)
+        assert json.loads(answer.split(b"\r\n\r\n")[1])["file_kind"] == kind
+    assert b"400 Bad Request" in post("/api/dialog", host, "http://" + host, {"file_kind": "invalid"})
     for chrom in ("Chr1", "Chr2.1"):
         response = post("/api/export_figure", host, "http://" + host,
                         dict(plot_id="dual_scan", format="svg", locus=f"acc.v1/{chrom}", svg_markup="<svg/>"))
@@ -601,3 +617,124 @@ def test_studio_gradient_equals_cli_per_core_bp_weighted_values(tmp_path):
         for metric in ("center_dJC", "edge_dJC", "center_minus_edge_dJC"):
             assert gradient["center_edge"][row["channel"]][metric] == float(row[metric])
     assert 0.01 < gradient["center_edge"]["SAT"]["center_dJC"] < 0.08
+
+
+def test_windows_smoke_uses_only_indexed_cli_figure_keys(tmp_path):
+    import re
+    from centatom.gui.plots_svg import _collect_cli_figures
+
+    script = Path(__file__).resolve().parents[1] / "packaging/windows/build_windows_portable.ps1"
+    content = script.read_text(encoding="utf-8")
+    keys = set(re.findall(r"\bcli_figures\.(\w+)", content))
+    assert "locus_portrait" in keys
+    assert keys <= _collect_cli_figures(tmp_path, [], True).keys()
+    assert 'if (-not $FirstPortrait) { throw "No locus_portrait stem returned in cli_figures!" }' in content
+
+
+def test_gui_sample_collisions_and_optional_normalization(tmp_path):
+    paths = []
+    for i, name in enumerate(("A.fa", "A.fa", "A_2.fa")):
+        path = tmp_path / str(i) / name
+        path.parent.mkdir()
+        path.write_text(">chr01\nACGT\n")
+        paths.append(path)
+    state = _GuiState(tmp_path)
+    sources, samples = state._prepare_sources(paths, normalize_chroms=True)
+    assert [s.sample for s in sources] == list(samples.values()) == ["A", "A_2", "A_3"]
+    assert all(s.chrom == "Chr1" and s.record == "chr01" for s in sources)
+    sources, _ = state._prepare_sources([paths[0], paths[2], paths[1]])
+    assert [s.sample for s in sources] == ["A", "A_2", "A_3"]
+    assert all(s.chrom == "chr01" for s in sources)
+
+
+@pytest.mark.parametrize("chrom,shared,can_normalize", [
+    ("chr1", 0, True), ("Chr01", 1, False), ("scaffold_3", 0, False),
+])
+def test_gui_reports_unmatched_chromosome_names(tmp_path, chrom, shared, can_normalize):
+    from centatom.gui.plots_svg import build_studio_payload
+
+    ref = tmp_path / "refine"
+    ref.mkdir()
+    rows = [dict(sample=s, chrom=c, start0=0, end0=100, refined_start0=20, refined_end0=70)
+            for s, c in (("A", "Chr01"), ("B", chrom))]
+    write_tsv(ref / "refine_summary.tsv", list(rows[0]), rows)
+    data = build_studio_payload(tmp_path)
+    assert data["n_homologous_chroms"] == shared
+    assert data["can_normalize_homologs"] is can_normalize
+    assert data["cli_figures"]["signal_overview"] == []
+
+
+def test_gui_validates_advanced_paths_before_output(tmp_path):
+    state = _GuiState(tmp_path)
+    files = sorted((Path(__file__).resolve().parents[1] / "examples/quickstart/data").glob("*.fa.gz"))
+    out = tmp_path / "existing"
+    out.mkdir()
+    marker = out / "run_manifest.json"
+    marker.write_text("previous")
+    for field in ("annotate_lib", "signal_track", "truth_bed", "gene_dist"):
+        with pytest.raises(FileNotFoundError, match=field):
+            state.start_job({"mode": "cross", "fastas": files, field: tmp_path / "missing", "outdir": out})
+    with pytest.raises(ValueError, match="sensitivity"):
+        state.start_job({"mode": "single", "fasta": files[0], "sensitivity": "invalid"})
+    assert not state.running and marker.read_text() == "previous"
+
+
+def test_advanced_options_and_signal_export_parity(tmp_path, studio_http):
+    import gzip
+    import numpy as np
+    from centatom.io_utils import read_fasta, write_fasta
+
+    state, get = studio_http
+    data = Path(__file__).resolve().parents[1] / "examples/quickstart/data"
+    files = []
+    for name, chrom, path in zip("ABC", ("chr01", "Chr1", "1"), sorted(data.glob("*.fa.gz"))):
+        _, seq = next(read_fasta(path))
+        files.append(tmp_path / f"{name}.fa")
+        write_fasta([(chrom, seq)], files[-1])
+        if name == "A":
+            write_fasta([("TestSAT", seq[280_000:285_000])], tmp_path / "known.fa")
+    with gzip.open(tmp_path / "truth.bed.gz", "wt") as handle:
+        handle.write("A/Chr1\t260000\t540000\n")
+    track = tmp_path / "signal.bg"
+    track.write_text("A/Chr1\t200000\t300000\t0.8\nA/Chr1\t300000\t400000\t4.2\n")
+    np.savez(tmp_path / "genes.npz", samples=list("ABC"), chromosomes=["Chr1"],
+             D_gene_chr=[[[0, .15, .3], [.15, 0, .2], [.3, .2, 0]]])
+    options = dict(sensitivity="sensitive", annotate_lib=str(tmp_path / "known.fa"),
+                   truth_bed=str(tmp_path / "truth.bed.gz"), normalize_chroms=True,
+                   signal_track=str(track), signal_label="CENH3 ChIP/input", gene_dist=str(tmp_path / "genes.npz"))
+    out = tmp_path / "studio"
+    state.start_job(dict(options, mode="cross", fastas=files, threads=2, outdir=out))
+    deadline = time.monotonic() + 120
+    while state.running and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not state.running and not state.error, state.error
+    manifest = json.loads((out / "run_manifest.json").read_text())
+    assert {k: manifest[k] for k in options} == options
+    assert "-k 11" in (out / "atomize/minimap2.log").read_text()
+    assert [r["record"] for r in read_tsv(out / "core_manifest.tsv")] == ["chr01", "Chr1", "1"]
+    assert any(row["permutations"] == "9999" for row in read_tsv(out / "compare/mantel_vs_gene.tsv"))
+    data = json.loads(get("/api/payload"))["payload"]
+    assert data["n_homologous_chroms"] == 1 and not data["can_normalize_homologs"]
+    assert data["turnover_groups"][0]["gene_distance"]
+    assert data["barcode_detail_list"][0]["reference"]
+    assert "TestSAT" in data["barcode_detail_list"][0]["sub_tracks"][0]["name"]
+    figures = data["cli_figures"]
+    assert len(figures["signal_overview"]) == 1
+    assert not list((out / "plot").rglob("*.svg"))
+    for kind in ("locus_portrait", "signal_overview"):
+        stem = figures[kind][0]["stem"]
+        url = f"/api/figure_file?path={stem}&fmt="
+        png = out / "plot" / f"{stem}.png"
+        preview = png.read_bytes()
+        png.unlink()
+        assert get(url + "png") == preview
+        svg = get(url + "svg").decode()
+        assert "CENH3 ChIP/input" in svg and "Peak 4.2×" in svg and "TestSAT" in svg
+        assert "<text" in svg and "<image" not in svg and "Arial" in svg
+        if kind == "locus_portrait":
+            assert ">E</text>" in svg and "#8c510a" in svg
+        else:
+            assert "CentAtom core" in svg and "B / Chr1" not in svg
+            assert get(url + "tiff").startswith(b"II*\x00")
+        pdf = get(url + "pdf")
+        assert pdf.startswith(b"%PDF-") and b"/FontFile2" in pdf and b"/Subtype /Image" not in pdf

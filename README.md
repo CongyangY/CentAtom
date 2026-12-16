@@ -37,7 +37,7 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
 3. **Non-overlapping nested repeat decomposition (`centatom atomize`)**
    - Partitions centromeres into strictly non-overlapping base-pair segments. Long insertions (≥ 500 bp) inside satellite alignments are automatically split out so centrophilic retrotransposons (*ATHILA*, *CRR*) nested within tandem arrays are assigned to their respective `REP` families rather than masked by flanking satellites.
 4. **Family-constrained turnover & publication-ready visualization (`centatom compare` & `centatom plot`)**
-   - Computes cluster-by-divergence (`div_jc`) histograms, L1 distance matrices, UPGMA/NJ trees, Mantel permutation tests against host gene trees, exact within-family minimum-cost partial-flow turnover (primal–dual gap < `1e-9`), and publication-grade figure suites (`fig1`–`fig6b`, `locus_portraits/` 45° self-similarity portraits, and `pangenome_synteny/` UPGMA-ribbon-`dJC` triads as 300-DPI PNG, Type-42 editable Arial PDF, and optional SVG) with strict single-genome vs. pangenome guardrails and an automated `FIGURE_GUIDE.md`.
+   - Computes cluster-by-divergence (`div_jc`) histograms, L1 distance matrices, UPGMA/NJ trees, Mantel permutation tests against host gene trees, exact within-family minimum-cost partial-flow turnover (primal–dual gap < `1e-9`), and publication-grade figure suites (`fig0`–`fig6c`, `locus_portraits/` 45° self-similarity portraits, and `pangenome_synteny/` UPGMA-ribbon-`dJC` triads as 300-DPI PNG, Type-42 editable Arial PDF, and optional SVG) with strict single-genome vs. pangenome guardrails and an automated `FIGURE_GUIDE.md`.
 5. **Interactive Desktop Visual Studio (`centatom gui` / `CentAtom.exe`)**
    - Built-in bilingual (**English | 中文**) graphical studio featuring single-species and batch multi-file/folder pangenome import, hardware-capped CPU core control with live CPU/RAM/step progress, 8 scientific journal color palettes, `?` plot reading guides, draggable & inline-editable **Arial** vector figures, and one-click **SVG / Type-42 PDF / 300-DPI PNG / 300-DPI TIFF / Excel (`.xlsx`)** export.
 
@@ -190,12 +190,17 @@ Every stage of `centatom` can also be executed independently:
 | `centatom build-lib` | Unsupervised `SAT` monomer + `REP` retrotransposon library discovery | `centatom_lib.fa`, `centatom_lib_meta.tsv` |
 | `centatom atomize` | `minimap2` alignment, nested repeat splitting & non-overlapping partitioning | `atoms/*.atoms.tsv.gz`, `atomize_summary.tsv` |
 | `centatom compare` | Divergence spectra, L1 distances, UPGMA/NJ trees, Mantel test & partial flow | `pairwise_distances.tsv`, `turnover_by_sample.tsv`, `turnover_by_cluster.tsv` |
-| `centatom plot` | Publication-grade 300-DPI PNG + editable Arial PDF figures with biological mode guardrails | `fig1`–`fig6b`, `locus_portraits/`, `pangenome_synteny/`, `FIGURE_GUIDE.md` |
+| `centatom plot` | Publication-grade 300-DPI PNG + editable Arial PDF figures with biological mode guardrails | `fig0`–`fig6c`, `locus_portraits/`, `pangenome_synteny/`, `FIGURE_GUIDE.md` |
 
 - Plotting output controls (available on `plot` and `run`):
   - `--figure-formats png,pdf,svg`: Select any comma-separated subset of `png`, `pdf`, and editable Arial `svg` (default: `png,pdf`).
   - `--no-locus-portraits`: Skip per-locus self-similarity portraits (`locus_portraits/`) to save runtime on huge cohorts.
   - `--portrait-chromosomes`: Comma-separated list of chromosomes to include in `locus_portraits/`.
+  - `--max-portraits N` selects up to N loci in natural chromosome and sample order, cycling through chromosomes before selecting another accession per chromosome. The default is 12. Use `0` for all loci.
+  - `--signal-track FILE --signal-label "CENH3 ChIP/input"` accepts a four-column bedGraph or a headered TSV, optionally gzipped. Use 0-based half-open intervals and matching sample and chromosome IDs. For multiple bin sizes, only the finest bins per locus are plotted. Overlapping signal adds a fifth portrait track and an aligned signal and repeat barcode in `fig6c_signal_track_overview`.
+  - `fig0_whole_chrom_scan` compares 15-mer redundancy with the active localization score across each profiled chromosome. Use `--refine-dir` when replotting. The monomer spectrum expands to 2,000 bp when longer periods are detected.
+
+For `run` and `refine`, `--normalize-chroms` maps names such as `chr01` and `1` to `Chr1` while preserving FASTA record IDs. Use it only for equivalent chromosomes. Desktop Studio flags unmatched chromosome names. Expand **Advanced Options** for alignment sensitivity, a known repeat FASTA, reference BED and experimental signal. Cross-species mode also offers chromosome name normalization and a nuclear gene distance matrix (NPZ).
 
 Run `centatom <subcommand> --help` (or `centatom-cli.exe <subcommand> --help`) for full parameter documentation.
 
@@ -227,9 +232,7 @@ To keep `git clone https://github.com/CongyangY/CentAtom.git` lightweight and st
 
 ## Citation
 
-If you use CentAtom in your work, please cite:
-
-> Yi C, Zhu C, Shen L, Han F, Liu Y. Annotation-free resolution of satellite and retrotransposon centromeres across diverse genomes and plant pangenomes with CentAtom. (2026). Archived at Figshare: https://doi.org/10.6084/m9.figshare.35187055
+> Yi, C. (2026) Annotation-free resolution of satellite and retrotransposon centromeres across genomes and pangenomes with CentAtom. *Figshare*, https://doi.org/10.6084/m9.figshare.35187055.
 
 ---
 

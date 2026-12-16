@@ -50,7 +50,7 @@ jobs:
 
       - name: Test portable engine without SciPy
         run: |
-          python -c "import sys; sys.modules['scipy'] = None; import pytest; sys.exit(pytest.main(['-q', 'tests/test_numerics_parity.py', 'tests/test_compare.py', 'tests/test_gui.py::test_gui_pipeline_runner_and_payload_end_to_end']))"
+          python -c "import sys; sys.modules['scipy'] = None; import pytest; sys.exit(pytest.main(['-q']))"
 
       - name: Build and check sdist and wheel
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
