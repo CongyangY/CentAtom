@@ -29,7 +29,7 @@ def test_plot_emits_all_five_families_as_300_dpi_png_and_pdf(tmp_path, monkeypat
                             assigned_bp=50_000 + rep_bp + 200 * (index == 0)))
         refinement.append(dict(
             key, start0=0, end0=300_000, refined_start0=50_000, refined_end0=250_000,
-            selected_mode="te", snr=6.8,
+            selected_mode="te", snr=6.8, qc_status="low_confidence" if index == 1 else "ok",
             method="changepoint" if index else "threshold", coarse_start0=50_000, coarse_end0=200_000,
         ))
         for i, score in enumerate((0.11, 0.56, 0.85, 0.84, 0.62, 0.18)):
@@ -103,6 +103,8 @@ def test_plot_emits_all_five_families_as_300_dpi_png_and_pdf(tmp_path, monkeypat
         if stem == "fig3_turnover_flux":
             assert any(ax.get_title(loc="left") == "Top loss (−Mb)" for ax in fig.axes)
             assert any(ax.get_title(loc="left") == "Top gain (+Mb)" for ax in fig.axes)
+        if stem == "fig4_spatial_refinement":
+            assert any("[te, low confidence]" in ax.get_title(loc="left") for ax in fig.axes)
         if stem == "fig5_spatial_age_gradient":
             assert len(fig.axes) == 2
         if stem == "fig2_distance_and_tree":
@@ -554,6 +556,8 @@ def test_whole_record_scan_and_signal_pages(tmp_path, monkeypatch):
 
     keys = [("A", f"Chr{i}") for i in range(1, 15)]
     summary = [dict(sample=s, chrom=c, selected_mode="te", start0=0, end0=3000, snr=2.25) for s, c in keys]
+    for row in summary:
+        row["qc_status"] = {"Chr1": "low_confidence", "Chr2": "edge_truncated"}.get(row["chrom"], "ok")
     _tsv(tmp_path, "refine_summary.tsv", summary)
     _tsv(tmp_path, "coarse_window_profiles.tsv.gz", [
         dict(sample="A", chrom="Chr1", start0=i * 1000, end0=i * 1000 + 1000, score=v, redundancy=i)
@@ -571,6 +575,9 @@ def test_whole_record_scan_and_signal_pages(tmp_path, monkeypatch):
             assert list(signals[0].get_ydata()) == [-2, -2, 1, .25, .25]
             assert list(signals[1].get_ydata()) == [1, 1, 1]
             assert "IoU 0.80" in fig.axes[0].texts[0].get_text()
+            assert "low confidence" in fig.axes[0].texts[0].get_text()
+            assert fig.axes[0].patches[0].get_linestyle() == "--"
+            assert any("edge truncated" in ax.texts[0].get_text() for ax in fig.axes)
             assert fig.axes[0].get_ylim()[0] < -2
         if stem.name == "fig6c_signal_track_overview_p1":
             assert fig.axes[0].get_shared_x_axes().joined(*fig.axes[:2])
@@ -584,3 +591,84 @@ def test_whole_record_scan_and_signal_pages(tmp_path, monkeypatch):
     manuscript.render_signal_track_overview(cores, extents, {}, tmp_path, signals, tmp_path)
     assert saved == {"fig0_whole_chrom_scan_p1": 12, "fig0_whole_chrom_scan_p2": 1,
                      "fig6c_signal_track_overview_p1": 24, "fig6c_signal_track_overview_p2": 2}
+
+
+def test_paged_age_flux_gradient_and_architecture_stems(tmp_path, monkeypatch):
+    from centatom import plot_manuscript as ms
+    from centatom.io_utils import read_tsv
+
+    saved = []
+
+    def capture(fig, output, stem):
+        saved.append(stem)
+        plot_module.plt.close(fig)
+
+    monkeypatch.setattr(plot_module, "_save", capture)
+    monkeypatch.setattr(ms, "_save_pub", lambda fig, path: capture(fig, path.parent, path.name))
+    keys = [("S", f"Chr{i:02}") for i in range(49)]
+    atom = [(0, 2000, 2000, .04, "C", "REP")]
+    extents = dict.fromkeys(keys, (0, 2000))
+    labels = {"C": "C (REP)"}
+    _tsv(tmp_path, "turnover_by_sample.tsv", [
+        dict(sample=s, chrom=c, Reference="R", Source_TE_Mb=.01, Target_TE_Mb=.01,
+             Creation_Mb=0, Destruction_Mb=0, Transported_Mb=.01, dominant_destruction_cluster="")
+        for s, c in keys])
+    for n, suffixes in [(48, [""]), (49, ["_p1", "_p2"])]:
+        cores = dict.fromkeys(keys[:n], atom)
+        plot_module._flux_figure(tmp_path, tmp_path, cores, labels)
+        ms.render_repeat_architecture_figure(cores, extents, labels, {}, tmp_path)
+        assert saved == [base + suffix for base in ("fig3_turnover_flux", "fig6_repeat_architecture")
+                         for suffix in suffixes]
+        saved.clear()
+
+    cores = dict.fromkeys(keys[:25], atom)
+    plot_module._age_figure(cores, labels, tmp_path)
+    assert saved == ["fig1_age_landscape_p1", "fig1_age_landscape_p2"]
+    assert len(read_tsv(tmp_path / "recent_burst_summary.tsv")) == 25
+    saved.clear()
+    cohort = [(f"S{i}", "Chr1") for i in range(61)]
+    assert plot_module._group_pages(cohort, 24, 60) == [cohort[:60], cohort[60:]]
+    multi = dict.fromkeys(keys[:21] + [("T", "Chr00")], atom)
+    extents["T", "Chr00"] = (0, 2000)
+    plot_module._gradient_figure(multi, extents, tmp_path)
+    ms.render_repeat_architecture_figure(multi, extents, labels, {}, tmp_path)
+    assert saved == ["fig5_spatial_age_gradient_p1", "fig5_spatial_age_gradient_p2",
+                     "fig6_repeat_architecture_p1", "fig6_repeat_architecture_p2"]
+
+
+def test_no_signal_only_filters_visuals_and_respects_requested_chromosomes(tmp_path, monkeypatch):
+    from centatom.io_utils import read_tsv
+
+    keys = [("S", "Chr1"), ("S", "Chr2")]
+    seen = []
+    monkeypatch.setattr(plot_module, "_read_atoms",
+                        lambda *_: (dict.fromkeys(keys, []), dict.fromkeys(keys, (0, 2000)), {}))
+    monkeypatch.setattr(plot_module, "_age_figure", lambda cores, *_: seen.append(list(cores)))
+    monkeypatch.setattr(plot_module, "_gradient_figure", lambda cores, *_: seen.append(list(cores)))
+    monkeypatch.setattr(plot_module, "_spatial_figure", lambda cores, *_: seen.append(list(cores)))
+    for first, selection, expected in [("low_confidence", None, keys[:1]), ("ok", "Chr2", keys[1:]),
+                                       ("no_signal", None, keys)]:
+        _tsv(tmp_path, "refine_summary.tsv", [
+            dict(sample="S", chrom="Chr1", qc_status=first), dict(sample="S", chrom="Chr2", qc_status="no_signal")])
+        out = plot_results(tmp_path, tmp_path, tmp_path / "plot", refine_dir=tmp_path, chromosomes=selection)
+        assert seen == [expected] * 3
+        seen.clear()
+        for name, rows in (("recent_burst_summary", 2), ("spatial_age_bins", 40), ("spatial_age_center_edge", 6)):
+            table = read_tsv(out / f"{name}.tsv")
+            assert len(table) == rows and {r["chrom"] for r in table} == {"Chr1", "Chr2"}
+
+
+@pytest.mark.parametrize("inches", [10, 250, 1386.5])
+def test_png_raster_ceiling_preserves_vector_output(tmp_path, monkeypatch, inches):
+    from centatom import plot_manuscript as ms
+
+    calls = []
+    monkeypatch.setattr(plot_module, "_OUTPUT_FORMATS", ("png", "pdf"))
+    for save in (lambda fig: plot_module._save(fig, tmp_path, "plot"),
+                 lambda fig: ms._save_pub(fig, tmp_path / "publication", ("png", "svg"))):
+        fig = plot_module.plt.figure(figsize=(5, inches))
+        monkeypatch.setattr(fig, "savefig", lambda path, **kw: calls.append(kw["dpi"]))
+        save(fig)
+    dpi = min(300, int(55_000 / inches))
+    assert calls == [dpi, None, dpi, None]
+    assert dpi * inches <= 55_000

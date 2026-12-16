@@ -68,6 +68,7 @@
     .option-grid .row { flex-wrap: nowrap; }
     .option-grid .muted { font-size: 11.5px; }
     .option-grid input[type="checkbox"] { margin: 0; accent-color: var(--primary); }
+    .qc-low { color: #854d0e; background: #fef3c7; border-radius: 4px; padding: 2px 5px; font-weight: 600; }
     .name-warning { color: #854d0e; background: #fffbeb; border: 1px solid #fde68a;
                     border-radius: 8px; padding: 10px 12px; font-size: 12px; }
 
@@ -338,7 +339,7 @@
         <div>
           <div class="row" style="gap:7px;">
             <strong style="font-size:16px;" data-i18n="appTitle">CentAtom</strong>
-            <span id="ver-badge" class="mono" style="padding:2px 8px;border-radius:999px;background:var(--sidebar);font-size:11px;">v1.2.0</span>
+            <span id="ver-badge" class="mono" style="padding:2px 8px;border-radius:999px;background:var(--sidebar);font-size:11px;">v1.2.1</span>
           </div>
           <div class="muted" style="font-size:12px;" data-i18n="appSub">Whole-chromosome centromere localization &amp; pangenome visual studio</div>
         </div>
@@ -471,6 +472,7 @@
           </div>
         </div>
       </details>
+      <div id="qc-warning" role="status" class="name-warning hidden"></div>
       <div id="homolog-warning" role="status" class="name-warning hidden"></div>
 
       <!-- CPU Hardware-Capped Slider + RUN -->
@@ -647,6 +649,7 @@
         geneHint: "Compare gene and repeat distances in Figure 8B and run a Mantel test with 9,999 permutations.",
         normalizeChroms: "Normalize homologous chromosome names",
         normalizeHint: "Group chr01, Chr1 and 1 as Chr1. Enable only for equivalent chromosomes.",
+        lowConfidence: "{n}/{total} loci have weak localization contrast (low_confidence). In draft genomes, centromeric arrays may be collapsed or missing. Check assembly gaps before interpreting these boundaries.",
         noHomologs: "No chromosome names match across the input FASTAs, so synteny is unavailable.",
         tryNormalize: "For equivalent names such as Chr01 and chr1, enable “Normalize homologous chromosome names” in Advanced Options and rerun.",
         checkNames: "Check the FASTA names. Advanced Options → Normalize homologous chromosome names handles Chr01 and chr1, but cannot match these inputs.",
@@ -665,6 +668,7 @@
         st4: "4. Render Vector Plots",
         stWait: "Pending",
         stRun: "Running...",
+        stIndex: "Indexing...",
         lblPaletteBar: "🎨 Color Palette (click to recolor all figures, or set per figure):",
         btnLayout1: "▤ 1-Col Large",
         btnLayout2: "⊞ 2-Col Grid",
@@ -739,6 +743,7 @@
         geneHint: "图 8B 对比核基因与重复序列距离，并进行 9,999 次置换的 Mantel 检验。",
         normalizeChroms: "标准化同源染色体名称",
         normalizeHint: "将 chr01、Chr1 和 1 统一为 Chr1。请先确认染色体对应关系。",
+        lowConfidence: "{n}/{total} 个区间定位对比度较弱（low_confidence）。草图基因组的着丝粒重复阵列可能发生折叠或尚未组装，解读边界前请核对组装缺口。",
         noHomologs: "输入的 FASTA 之间没有名称匹配的染色体，无法绘制共线性图。",
         tryNormalize: "若 Chr01 和 chr1 等名称对应同一条染色体，请在高级分析与论文出图选项中勾选“标准化同源染色体名称”后重新运行。",
         checkNames: "请核对 FASTA 记录名。高级选项中的“标准化同源染色体名称”可统一 Chr01 和 chr1 等写法，但无法将本批名称配对。",
@@ -757,6 +762,7 @@
         st4: "4. 连续生成矢量图",
         stWait: "等待中",
         stRun: "进行中...",
+        stIndex: "建立索引中...",
         lblPaletteBar: "🎨 全局配色方案（点击一键切换所有配图颜色，也可在单张图右上角独立配色）：",
         btnLayout1: "▤ 单列大图",
         btnLayout2: "⊞ 双列并排",
@@ -860,7 +866,7 @@
           const info = await res.json();
           hostMaxCpu = Math.max(1, info.max_cpus || hostMaxCpu);
           selectedCpu = Math.max(1, Math.min(hostMaxCpu, Math.round(hostMaxCpu * 0.75)));
-          document.getElementById("ver-badge").textContent = "v" + (info.version || "1.2.0");
+          document.getElementById("ver-badge").textContent = "v" + (info.version || "1.2.1");
 
           const mm2Dot = document.getElementById("mm2-dot");
           const mm2Txt = document.getElementById("mm2-status-txt");
@@ -1208,7 +1214,8 @@
         document.getElementById("met-cpu").textContent = `${st.cpu_pct}%`;
         document.getElementById("met-ram").textContent = `${st.mem_gb.toFixed(2)} GB`;
         updateCpuMiniBars(st.running, lastCpuPct);
-        if (changed || !st.running || st.step_states.some((s, i) => s.status !== stepStates[i].status)) {
+        if (changed || !st.running || st.step_states.some((s, i) =>
+            s.status !== stepStates[i].status || s.time !== stepStates[i].time)) {
           document.getElementById("btn-run").disabled = st.running;
           document.querySelector("#btn-run [data-i18n='btnRun']").textContent =
             st.running ? I18N[lang].btnRunning : I18N[lang].btnRun;
@@ -1273,9 +1280,10 @@
       const keys = ["st1", "st2", "st3", "st4"];
       document.getElementById("step-grid").innerHTML = stepStates.map((st, i) => {
         const cls = st.status === "done" ? "step-pill done" : (st.status === "run" ? "step-pill run" : "step-pill");
+        const progress = st.time === "indexing..." ? I18N[lang].stIndex : (st.time || I18N[lang].stRun);
         const right = st.status === "done"
           ? `<span class="mono" style="color:var(--success);font-weight:700;">✓ ${st.time}</span>`
-          : (st.status === "run" ? `<span class="mono" style="color:var(--primary);">${I18N[lang].stRun}</span>` : `<span class="muted">${I18N[lang].stWait}</span>`);
+          : (st.status === "run" ? `<span class="mono" style="color:var(--primary);">${escapeHtml(progress)}</span>` : `<span class="muted">${I18N[lang].stWait}</span>`);
         return `<div class="${cls}"><strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${I18N[lang][keys[i]]}</strong>${right}</div>`;
       }).join("");
     }
@@ -1420,7 +1428,7 @@
           <td style="text-align:right;">${coreSize(r.core_size_mb)}</td>
           <td>${r.sat_pct == null ? "—" : `${r.sat_pct}% SAT · ${r.rep_pct}% REP`}</td>
           <td style="text-align:right;">${Number.isFinite(r.median_div_jc) ? r.median_div_jc.toFixed(4) : "NA"}</td>
-          <td>${escapeHtml(r.qc_status)}${r.atom_qc === "zero_coverage" && r.qc_status !== r.atom_qc ? " · zero_coverage" : ""}</td>
+          <td>${r.qc_status === "low_confidence" ? '<span class="qc-low">⚠ low_confidence</span>' : escapeHtml(r.qc_status)}${r.atom_qc === "zero_coverage" && r.qc_status !== r.atom_qc ? " · zero_coverage" : ""}</td>
           <td>${r.branch_conflict ? `<strong style="color:var(--danger);">⚠ ${I18N[lang].colConflict}</strong>` : "—"}</td>
         </tr>
       `).join("");
@@ -1452,6 +1460,10 @@
       const banner = document.getElementById("homolog-warning");
       banner.textContent = hint;
       banner.classList.toggle("hidden", !mismatch);
+      const low = liveData?.n_low_confidence || 0;
+      const warning = document.getElementById("qc-warning");
+      warning.textContent = low ? I18N[lang].lowConfidence.replace("{n}", low).replace("{total}", liveData.n_cores) : "";
+      warning.classList.toggle("hidden", !low);
       if (!liveData) {
         document.getElementById("fig-count-lbl").textContent = I18N[lang].figCountFmt.replace("{n}", 0);
         stream.className = "stream-1col";

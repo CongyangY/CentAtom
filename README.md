@@ -20,7 +20,7 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
 
 > [!TIP]
 > ### 📦 Direct ZIP Downloads (No `git` or Environment Setup Needed!)
-> * **🪟 Windows 10/11 Zero-Install Desktop & CMD Bundle (`CentAtom-v1.2.0-Windows-x64-Portable.zip`)**: [**👉 Download Latest Windows Portable `.ZIP` from GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest)
+> * **🪟 Windows 10/11 Zero-Install Desktop & CMD Bundle (`CentAtom-v1.2.1-Windows-x64-Portable.zip`)**: [**👉 Download Latest Windows Portable `.ZIP` from GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest)
 >   * **Point-and-Click GUI (Zero Console Box)**: Unzip and double-click **`CentAtom.exe`**. Pre-bundles official static `minimap2.exe` (v2.31) and C k-mer acceleration—no Python, Conda, WSL, or `PATH` setup required.
 >   * **Windows `CMD` / PowerShell CLI**: Includes **`centatom-cli.exe`** in the same folder for running all CLI subcommands in Windows `CMD` (`centatom-cli.exe run --fasta ...`).
 > * **📁 Source Code `.ZIP` Archive (Linux / macOS / Windows Python)**: [**👉 Download Source Code `.ZIP`**](https://github.com/CongyangY/CentAtom/archive/refs/heads/main.zip) *(or clone via `git clone` / install via `conda` & `pip` below).*
@@ -47,7 +47,7 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
 
 ### Method 1: Windows Zero-Install Portable `.ZIP` (Double-Click GUI + `CMD` CLI)
 
-1. Download **`CentAtom-v1.2.0-Windows-x64-Portable.zip`** from [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest).
+1. Download **`CentAtom-v1.2.1-Windows-x64-Portable.zip`** from [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest).
 2. Extract the entire archive to any local folder (e.g. `D:\CentAtom` — ultra-lightweight ~35 MB unzipped).
 3. **To use the Graphical Interface**: Double-click **`CentAtom.exe`** (an instant progress-bar splash screen appears while the single-file engine initializes, with zero black console window).
 4. **To use in Windows `CMD` or PowerShell**: Open `cmd.exe` in that folder and run `centatom-cli.exe --help` (bundled `bin\minimap2.exe` is detected automatically).
@@ -199,6 +199,12 @@ Every stage of `centatom` can also be executed independently:
   - `--max-portraits N` selects up to N loci in natural chromosome and sample order, cycling through chromosomes before selecting another accession per chromosome. The default is 12. Use `0` for all loci.
   - `--signal-track FILE --signal-label "CENH3 ChIP/input"` accepts a four-column bedGraph or a headered TSV, optionally gzipped. Use 0-based half-open intervals and matching sample and chromosome IDs. For multiple bin sizes, only the finest bins per locus are plotted. Overlapping signal adds a fifth portrait track and an aligned signal and repeat barcode in `fig6c_signal_track_overview`.
   - `fig0_whole_chrom_scan` compares 15-mer redundancy with the active localization score across each profiled chromosome. Use `--refine-dir` when replotting. The monomer spectrum expands to 2,000 bp when longer periods are detected.
+
+For whole FASTA input, `run`, `refine` and Desktop Studio evaluate each file independently. When a record reaches 2 Mb, the minimum length is 500 kb for standard chromosome names such as `chr9` or `1A`. Other records must reach 1% of the longest sequence, with a 500 kb floor and a 5 Mb cap. Common organelle and EBV identifiers are excluded when a nuclear record reaches 2 Mb. Use `--min-seq-bp N` for a fixed threshold or `--min-seq-bp 0` to keep every record. Manifests, `--regions-bed` and `--coarse-bed` bypass filtering.
+
+For large genomes, an up-to-date samtools `.fai` beside an uncompressed FASTA enables direct interval reads. Without it CentAtom builds a record index in memory. Studio validates the output folder before indexing and shows the number of completed records during refinement.
+
+A `low_confidence` call has weak TE localization contrast on a candidate of at least 500 kb analyzed with windows of at least 20 kb. Check assembly gaps and independent centromere evidence before using its boundaries. See `input_filter` and `qc_counts` in `run_manifest.json`. Paginated plots omit `no_signal` loci when other loci remain. Use `--plot-chromosomes` to request them explicitly. The three plot summary tables retain all cores.
 
 For `run` and `refine`, `--normalize-chroms` maps names such as `chr01` and `1` to `Chr1` while preserving FASTA record IDs. Use it only for equivalent chromosomes. Desktop Studio flags unmatched chromosome names. Expand **Advanced Options** for alignment sensitivity, a known repeat FASTA, reference BED and experimental signal. Cross-species mode also offers chromosome name normalization and a nuclear gene distance matrix (NPZ).
 

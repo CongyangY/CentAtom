@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use CentAtom in your research, please cite our study."
 title: "CentAtom: Annotation-free resolution of satellite and retrotransposon centromeres across genomes and pangenomes"
-version: 1.2.0
+version: 1.2.1
 doi: 10.6084/m9.figshare.35187055
 date-released: "2026-12-16"
 license: MIT

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
+from contextlib import suppress
 import ctypes
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,6 +34,7 @@ from ..io_utils import (
     _validate_sources,
     check_minimap2_status,
     fasta_sources,
+    filter_assembly_sources,
     load_sequences,
     load_signal_tracks,
     write_tsv,
@@ -721,31 +724,16 @@ class _GuiState:
             index += 1
         return path
 
-    def _prepare_output(self, requested: Path | None, inputs: list[Path]) -> Path:
-        if requested is None:
-            # Reserve the next number even if another desktop instance is running.
-            while True:
-                outdir = self.next_outdir(self.mode)
-                try:
-                    outdir.mkdir(parents=True)
-                    return outdir
-                except FileExistsError:
-                    continue
-
-        outdir = requested.resolve()
-        if (requested.is_symlink() or outdir.parent == outdir
-                or any(p.resolve().is_relative_to(outdir) for p in (Path.home(), Path.cwd()))):
-            raise ValueError(f"Unsafe output directory: {requested}")
-        if any(p.absolute().is_relative_to(outdir) or p.resolve().is_relative_to(outdir) for p in inputs):
-            raise ValueError("Input files must be outside the output directory.")
-
+    @staticmethod
+    def _generated_outputs():
         # Remove only generated files, even when a user also keeps notes under plot/ etc.
         formats = ("png", "pdf", "svg")
         figures = ("fig1_age_landscape", "fig2_distance_and_tree", "fig3_turnover_flux",
                    "fig4_spatial_refinement", "fig5_spatial_age_gradient", "fig6_repeat_architecture",
-                   "fig6b_monomer_periodicity", "fig4_spatial_refinement_p*",
+                   "fig6b_monomer_periodicity", "fig1_age_landscape_p*", "fig3_turnover_flux_p*",
+                   "fig4_spatial_refinement_p*", "fig5_spatial_age_gradient_p*", "fig6_repeat_architecture_p*",
                    "fig0_whole_chrom_scan*", "fig6c_signal_track_overview*")
-        generated = {
+        return {
             ".": ("run_manifest.json", "core_manifest.tsv", "CentAtom_Summary.xlsx"),
             "refine": ("refined_centromeres.bed", "coarse_candidates.bed", "refine_summary.tsv",
                        "window_profiles.tsv.gz", "coarse_window_profiles.tsv.gz", "studio_locus_cache.json"),
@@ -761,16 +749,53 @@ class _GuiState:
             "plot/locus_portraits": [f"portrait_*.{ext}" for ext in formats],
             "plot/pangenome_synteny": [f"synteny_*.{ext}" for ext in formats],
         }
-        for sub in (*generated, "studio_exports"):
+
+    @staticmethod
+    def _check_output_folder(folder):
+        if folder.is_symlink() or (folder.exists() and (not folder.is_dir() or folder.resolve() != folder)):
+            raise ValueError(f"Unsafe output folder: {folder}")
+
+    def _prepare_output(self, requested: Path | None, inputs: list[Path], *, mode=None) -> Path:
+        """Reserve and test the destination before any genome is opened."""
+        automatic = requested is None
+        while True:
+            target = self.next_outdir(mode or self.mode) if automatic else requested
+            outdir = target.resolve()
+            if target.is_symlink() or outdir.parent == outdir or Path.home().resolve().is_relative_to(outdir):
+                raise ValueError(f"Unsafe output directory: {target}")
+            if meipass := getattr(sys, "_MEIPASS", None):
+                runtime = Path(meipass).resolve()
+                if outdir.is_relative_to(runtime) or runtime.is_relative_to(outdir):
+                    raise ValueError(f"Unsafe output directory: {target}")
+            if any(p.absolute().is_relative_to(outdir) or p.resolve().is_relative_to(outdir) for p in inputs):
+                raise ValueError("Input files must be outside the output directory.")
+            try:
+                outdir.mkdir(parents=True, exist_ok=not automatic)
+                break
+            except FileExistsError:
+                if not automatic:
+                    raise
+                # Another Studio instance reserved this number. Try the next one.
+
+        for sub in (*self._generated_outputs(), "studio_exports"):
             folder = outdir / sub
-            if folder.is_symlink() or folder.resolve() != folder or (folder.exists() and not folder.is_dir()):
-                raise ValueError(f"Unsafe output folder: {folder}")
-        outdir.mkdir(parents=True, exist_ok=True)
-        for sub, patterns in generated.items():
-            for pattern in patterns:
-                for path in (outdir / sub).glob(pattern):
-                    path.unlink()
+            self._check_output_folder(folder)
+            if folder.is_dir():
+                # os.access cannot reliably detect Windows ACL restrictions.
+                with tempfile.TemporaryFile(dir=folder):
+                    pass
         return outdir
+
+    def _clear_generated(self, outdir):
+        # Keep previous results intact if FASTA validation fails. Recheck the
+        # folders after indexing before removing any generated files.
+        for sub, patterns in self._generated_outputs().items():
+            folder = outdir / sub
+            self._check_output_folder(folder)
+            if folder.is_dir():
+                for pattern in patterns:
+                    for path in folder.glob(pattern):
+                        path.unlink()
 
     def start_job(self, config: dict):
         with self.lock:
@@ -794,10 +819,13 @@ class _GuiState:
             for path in files:
                 if not path.is_file():
                     raise FileNotFoundError(f"Input FASTA file not found: {path}")
-            if len({p.resolve() for p in files}) != len(files):
+            resolved_files = {p.resolve() for p in files}
+            if len(resolved_files) != len(files):
                 raise ValueError("Please select distinct FASTA files.")
             ref = _clean_path_str(config.get("ref_fasta")) if mode == "cross" else ""
             ref_path = str(Path(ref).expanduser().resolve()) if ref else ""
+            if ref_path and Path(ref_path) not in resolved_files:
+                raise ValueError("Reference FASTA must be one of the input files.")
             raw_out = _clean_path_str(config.get("outdir"))
             requested = Path(raw_out).expanduser() if raw_out else None
             sensitivity = config.get("sensitivity", "standard")
@@ -814,43 +842,36 @@ class _GuiState:
                         raise FileNotFoundError(f"{name} file not found: {path}")
                     optional[name] = path
 
+            with self.plot_lock:
+                new_dir = requested is None or not requested.exists()
+                outdir = self._prepare_output(requested, [*files, *optional.values()], mode=mode)
+            self.mode = mode
             self.run_id += 1
             self.payload_version += 1
-            self.mode = mode
             self.truth_bed = optional.get("truth_bed")
             self.signal_track = optional.get("signal_track")
             self.signal_label = str(config.get("signal_label") or "").strip() or "ChIP/input"
             self.normalize_chroms = mode == "cross" and config.get("normalize_chroms") is True
             self.sensitivity = sensitivity
             self.threads = min(os.cpu_count() or 1, threads)
-            self.outdir = None
+            self.outdir = outdir
             self.started_at = time.perf_counter()
             self.elapsed_sec = 0.0
-            self.overall_pct = 5
+            self.overall_pct = 8
             self.unlocked_step = 0
             self.error = ""
             self.step_states = [
-                {"status": "run", "time": ""},
+                {"status": "run", "time": "indexing..."},
                 {"status": "wait", "time": ""},
                 {"status": "wait", "time": ""},
                 {"status": "wait", "time": ""},
             ]
             self.payload = None
 
-            worker = threading.Thread(target=self._run_worker, args=(files, ref_path, requested, optional), daemon=True)
+            worker = threading.Thread(target=self._run_worker, args=(files, ref_path, outdir, optional, new_dir),
+                                      daemon=True)
             worker.start()
             self.running = True
-
-    @staticmethod
-    def _is_organelle_record(record_name: str) -> bool:
-        low = record_name.strip().lower()
-        exact_organelles = {
-            "chrm", "chrc", "mt", "pt", "chrpt", "chrmt", "pltd", "mito",
-            "chloroplast", "mitochondrion", "mitochondria", "plastid", "ebv", "chrebv",
-        }
-        if low in exact_organelles:
-            return True
-        return any(tok in low for tok in ("mitochondr", "chloroplast", "plastid"))
 
     def _prepare_sources(self, fasta_paths: list[Path], *, normalize_chroms: bool = False
                          ) -> tuple[list[SequenceSource], dict[str, str]]:
@@ -878,25 +899,21 @@ class _GuiState:
             used_samples.add(sample_id)
             path_to_sample[str(p)] = sample_id
 
-            file_srcs = fasta_sources([p])
-            non_org = [s for s in file_srcs if not self._is_organelle_record(s.record)]
-            if non_org:
-                file_srcs = non_org
-            max_len = max(((s.end0 or 0) - s.start0 for s in file_srcs), default=0)
-            if max_len >= 2_000_000:
-                nuclear = [s for s in file_srcs if ((s.end0 or 0) - s.start0) >= 500_000]
-                if nuclear:
-                    file_srcs = nuclear
-
-            for src in file_srcs:
+            for src in fasta_sources([p]):
                 raw_sources.append(
                     SequenceSource(sample_id, src.chrom, src.path, src.record, src.start0, src.end0)
                 )
         if not raw_sources:
             raise ValueError("No valid FASTA sequences were provided.")
+        raw_sources, self.input_filter = filter_assembly_sources(raw_sources)
         return _validate_sources(raw_sources, normalize_chroms=normalize_chroms), path_to_sample
 
-    def _run_worker(self, files: list[Path], ref_path: str, requested: Path | None, optional: dict):
+    def _refine_progress(self, done, total):
+        with self.lock:
+            self.step_states[0] = {"status": "run", "time": f"{done}/{total}"}
+            self.overall_pct = 8 + round(20 * done / total)
+
+    def _run_worker(self, files: list[Path], ref_path: str, outdir: Path, optional: dict, new_dir: bool):
         try:
             from threadpoolctl import threadpool_limits
 
@@ -906,22 +923,20 @@ class _GuiState:
             ):
                 os.environ[key] = "1"
 
+            t0 = time.perf_counter()
             sources, path_to_sample = self._prepare_sources(files, normalize_chroms=self.normalize_chroms)
             ref_sample = path_to_sample.get(ref_path)
-            if ref_path and not ref_sample:
-                raise ValueError("Reference FASTA must be one of the input files.")
             with self.plot_lock:
-                outdir = self._prepare_output(requested, [*files, *optional.values()])
-            with self.lock:
-                self.outdir = outdir
+                self._clear_generated(outdir)
+            self._refine_progress(0, len(sources))
 
             threads = self.threads
             with threadpool_limits(limits=1, user_api="blas"):
                 # Step 1: Whole-chromosome localization & boundary refinement
-                t0 = time.perf_counter()
                 refine_dir = outdir / "refine"
                 sequence_cache = {}
-                refined = refine_sources(sources, refine_dir, threads=threads, sequence_cache=sequence_cache)
+                refined = refine_sources(sources, refine_dir, threads=threads, sequence_cache=sequence_cache,
+                                         progress_callback=self._refine_progress)
                 write_tsv(
                     outdir / "core_manifest.tsv",
                     ("sample", "chrom", "fasta_path", "record", "start0", "end0", "qc_status"),
@@ -934,6 +949,7 @@ class _GuiState:
                     ),
                 )
                 payload = build_studio_payload(outdir, stage=1)
+                payload["input_filter"] = self.input_filter
                 d1 = time.perf_counter() - t0
                 with self.lock:
                     self.step_states[0] = {"status": "done", "time": f"{d1:.1f}s"}
@@ -1019,6 +1035,8 @@ class _GuiState:
                             },
                             "total_seconds": round(total_elapsed, 3),
                             "n_cores": len(refined),
+                            "input_filter": self.input_filter,
+                            "qc_counts": Counter(s.qc_status for s in refined),
                         },
                         indent=2,
                     )
@@ -1037,6 +1055,10 @@ class _GuiState:
 
         except Exception as exc:
             traceback.print_exc()
+            if new_dir:
+                # Only remove an empty reservation after an early input error.
+                with suppress(OSError):
+                    outdir.rmdir()
             with self.lock:
                 self.error = str(exc)
                 self.elapsed_sec = time.perf_counter() - self.started_at

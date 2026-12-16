@@ -77,7 +77,7 @@ def test_plot_command_writes_the_mode_aware_figure_guide(tmp_path, monkeypatch):
 
     output = tmp_path / "plot"
     monkeypatch.setattr(plot, "_read_atoms",
-                        lambda *args: ({("Sample", "chr1"): []}, {}, {}))
+                        lambda *args: ({("Sample", "chr1"): []}, {("Sample", "chr1"): (0, 1000)}, {}))
     for name in ("_age_figure", "_distance_figure", "_flux_figure", "_spatial_figure", "_gradient_figure"):
         monkeypatch.setattr(plot, name, lambda *args: None)
     assert cli.main(["plot", "--atomize-dir", str(tmp_path), "--compare-dir", str(tmp_path),
@@ -91,7 +91,7 @@ def test_threads_accepts_high_core_counts_and_rejects_nonpositive(capsys):
     import pytest
     from centatom import __version__
 
-    assert __version__ == "1.2.0"
+    assert __version__ == "1.2.1"
     parser = cli._parser()
     args = parser.parse_args(["refine", "--fasta", "chr.fa", "--threads", "32", "--outdir", "out"])
     assert args.threads == 32
@@ -210,3 +210,101 @@ def test_chromosome_normalization_preserves_records_and_rejects_collisions(tmp_p
     write_fasta([("Chr1", b"A"), ("1", b"C")], fasta)
     with pytest.raises(ValueError, match="collision.*A/Chr1.*Chr1.*and 1"):
         fasta_sources([fasta], normalize_chroms=True)
+
+
+def test_assembly_filter_thresholds_are_per_fasta_and_keep_targeted_inputs(tmp_path):
+    import pytest
+    from centatom.io_utils import filter_assembly_sources, is_organelle_record
+
+    def record(sample, chrom, bp):
+        return SequenceSource(sample, chrom, tmp_path / sample, chrom, 10, 10 + bp)
+
+    for name in ("chrM", "ChrC", "MT", "Pt", "chrPt", "chrMt", "Pltd", "mito", "chloroplast",
+                 "mitochondrion", "mitochondria", "plastid", "EBV", "chrEBV", "A_mitochondrial_02",
+                 "X_Chloroplast_contig", "unplaced_plastid_3"):
+        assert is_organelle_record(name)
+    assert not is_organelle_record("chrM1")
+    tiny = [record("small", "chr1", 1_999_999), record("small", "s", 3),
+            record("small", "chrC", 100_000), record("only", "MT", 100_000)]
+    large = [record("large", "chr1", 2_000_000), record("large", "s", 500_000),
+             record("large", "short", 499_999), record("large", "chrM", 600_000)]
+    sources = tiny + large
+    kept, stats = filter_assembly_sources(sources)
+    assert kept == tiny + large[:2]
+    assert stats == dict(skipped_short_records=1, skipped_short_bp=499_999, skipped_organelle_records=1,
+                         min_seq_bp_applied=500_000,
+                         min_seq_bp_by_fasta={str(tmp_path / k): v for k, v in
+                                              (("small", 0), ("only", 0), ("large", 500_000))})
+    assert filter_assembly_sources(sources, min_seq_bp=0)[0] == sources
+    assert filter_assembly_sources(sources, min_seq_bp=499_999)[0] == tiny[:1] + large[:3]
+    assert filter_assembly_sources(large, min_seq_bp=600_000, keep_organelles=True)[0] == large[::3]
+    with pytest.raises(ValueError, match="No FASTA records remain"):
+        filter_assembly_sources(sources, min_seq_bp=2_000_001)
+
+
+def test_adaptive_cutoff_protects_microchromosomes_and_reports_effective_length(tmp_path, monkeypatch, capsys):
+    from centatom.io_utils import filter_assembly_sources
+
+    def records(sample, lengths):
+        return [SequenceSource(sample, name, tmp_path / sample, name, 0, bp) for name, bp in lengths.items()]
+
+    medicago = records("MTRU", {"chr1": 56_582_383, "chr9": 600_000, "ChrX": 500_000,
+                                "scaffold0001": 525_692, "contig": 565_823, "Chr2": 499_999})
+    wheat = records("AGD", {"1A": 800_000_000, "Chr2B": 600_000, "3d": 500_000, "ChrZ": 510_000,
+                            "chrUn": 4_999_999, "tig12": 1_000_000, "scaffold_X": 5_000_000})
+    kept, stats = filter_assembly_sources(medicago + wheat)
+    assert [s.record for s in kept] == ["chr1", "chr9", "ChrX", "contig", "1A", "Chr2B", "3d", "ChrZ", "scaffold_X"]
+    assert stats["min_seq_bp_by_fasta"] == {str(tmp_path / "MTRU"): 565_823, str(tmp_path / "AGD"): 5_000_000}
+    assert filter_assembly_sources(wheat, min_seq_bp=500_000)[0] == wheat
+    assert filter_assembly_sources(wheat, min_seq_bp=0)[1]["min_seq_bp_applied"] == 0
+    assert filter_assembly_sources(wheat, min_seq_bp=700_000)[0] == wheat[:1] + wheat[4:]
+    monkeypatch.setattr(cli, "_input_sources", lambda args: medicago)
+    args = cli._parser().parse_args(["refine", "--fasta", "MTRU", "--outdir", str(tmp_path)])
+    _, info = cli._assembly_inputs(args)
+    assert info["min_seq_bp_applied"] == 565_823
+    assert "chromosomes < 500 kb, scaffolds < 565.823 kb" in capsys.readouterr().err
+
+
+def test_min_seq_bp_whole_assembly_and_explicit_inputs(tmp_path, capsys):
+    fasta = tmp_path / "genome.fa"
+    fasta.write_text(">chr1\n" + "A" * 2_000_000 + "\n>chrM\nACGT\n>scaffold\nTTT\n")
+    bed = tmp_path / "loci.bed"
+    bed.write_text("chrM\t0\t4\n")
+    manifest = tmp_path / "input.tsv"
+    manifest.write_text("sample\tchrom\tfasta_path\nassembly\tchrM\tgenome.fa\n")
+    for command in ("run", "refine"):
+        base = [command, "--outdir", str(tmp_path / "out")]
+        flags = ["--fasta", str(fasta)]
+
+        def records(args):
+            sources, _ = cli._assembly_inputs(cli._parser().parse_args(base + args))
+            return [s.chrom for s in sources]
+
+        assert records(flags) == ["chr1"]
+        assert "1 short records (< 500 kb; 0.00 Mb) and 1 organelle records" in capsys.readouterr().err
+        all_records = ["chr1", "chrM", "scaffold"]
+        assert records(flags + ["--min-seq-bp", "0"]) == all_records
+        assert records(flags + ["--coarse-bed", str(bed)]) == all_records
+        assert records(flags + ["--regions-bed", str(bed), "--min-seq-bp", "500"]) == ["chrM"]
+        assert records(["--manifest", str(manifest)]) == ["chrM"]
+        assert not capsys.readouterr().err
+        assert records(flags + ["--min-seq-bp", "3"]) == ["chr1", "scaffold"]
+        assert cli.main(base + flags + ["--min-seq-bp", "-1"]) == 1
+        assert "--min-seq-bp must be nonnegative" in capsys.readouterr().err
+
+
+def test_refine_records_skips_and_low_confidence_in_manifest(tmp_path, monkeypatch, capsys):
+    from dataclasses import replace
+
+    sources = [SequenceSource("s", chrom, tmp_path / "s.fa", chrom, 0, bp)
+               for chrom, bp in (("chr1", 3_000_000), ("chr2", 2_000_000), ("s", 10_000))]
+    monkeypatch.setattr(cli, "_input_sources", lambda args: sources)
+    monkeypatch.setattr(cli, "_refine", lambda args, items, out:
+                        [replace(s, qc_status=q) for s, q in zip(items, ("low_confidence", "ok"))])
+    assert cli.main(["refine", "--fasta", "s.fa", "--outdir", str(tmp_path)]) == 0
+    message = capsys.readouterr().err
+    assert "note: skipped 1 short records (< 500 kb; 0.01 Mb)" in message
+    assert "warning: 1/2 refined loci flagged low_confidence" in message
+    info = json.loads((tmp_path / "run_manifest.json").read_text())
+    assert info["qc_counts"] == {"low_confidence": 1, "ok": 1}
+    assert info["input_filter"]["skipped_short_bp"] == 10_000

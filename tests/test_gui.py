@@ -269,15 +269,18 @@ def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
     _, seq_b = next(read_fasta(fastas[1]))
     col_like = tmp_path / "Col-CEN_v1.2.fasta"
     write_fasta([
-        ("Chr1", seq_a),
+        ("Chr1", seq_a * 3),
         ("Chr2", seq_b),
+        ("unplaced", b"AT" * 1000),
         ("ChrM", b"ACGT" * 5000),
         ("ChrC", b"TGCA" * 5000),
     ], col_like)
 
     notes = shared_out / "plot" / "notes.txt"
     notes.write_text("keep this")
-    stale = [notes.parent / name for name in ("fig4_spatial_refinement_p2.svg", "fig0_whole_chrom_scan.pdf",
+    stale = [notes.parent / name for name in ("fig1_age_landscape_p1.png", "fig3_turnover_flux_p1.pdf",
+                                             "fig5_spatial_age_gradient_p2.png", "fig6_repeat_architecture_p1.pdf",
+                                             "fig4_spatial_refinement_p2.svg", "fig0_whole_chrom_scan.pdf",
                                              "fig0_whole_chrom_scan_p1.png", "fig6c_signal_track_overview_p2.png")]
     for path in stale:
         path.touch()
@@ -306,6 +309,12 @@ def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
         assert item["formats"] == ["png", "pdf", "svg"]
     assert p2["n_cores"] == 2
     assert p2["n_samples"] == 1
+    manifest = json.loads((shared_out / "run_manifest.json").read_text())
+    assert manifest["input_filter"] == p2["input_filter"] == {
+        "skipped_short_records": 1, "skipped_short_bp": 2000, "skipped_organelle_records": 2,
+        "min_seq_bp_applied": 500_000,
+    }
+    assert sum(manifest["qc_counts"].values()) == 2
     assert [d["chrom"] for d in p2["dual_scan_list"]] == ["Chr1", "Chr2"]
     assert "selfsim_b64" not in json.dumps(p2)
     assert "turnover_groups" not in p2
@@ -413,8 +422,11 @@ def test_gui_checks_inputs_before_output_and_reserves_new_defaults(tmp_path):
     bad.write_text("not FASTA")
     inside = old / "input.fa"
     inside.write_text(">chr1\nACGT")
-    for path, out in [(bad, old), (bad, tmp_path / "new"), (inside, old)]:
-        state.start_job({"fasta": str(path), "outdir": str(out)})
+    with pytest.raises(ValueError, match="Input files must be outside"):
+        state.start_job({"fasta": str(inside), "outdir": str(old)})
+    assert not state.running and marker.exists()
+    for out in (old, tmp_path / "new"):
+        state.start_job({"fasta": str(bad), "outdir": str(out)})
         deadline = time.monotonic() + 5
         while state.running and time.monotonic() < deadline:
             time.sleep(.01)
@@ -537,10 +549,10 @@ def test_large_cohort_exposes_every_core_and_preserves_qc_between_stages(tmp_pat
     refined, summary, turnover = [], [], []
     for i in range(33):
         key = dict(sample=f"s{i:02}", chrom="Chr1")
-        qc = {1: "edge_truncated", 2: "no_signal"}.get(i, "ok")
+        qc = {1: "edge_truncated", 2: "no_signal", 5: "low_confidence", 6: "low_confidence"}.get(i, "ok")
         refined.append(dict(key, start0=0, end0=700_000, refined_start0=100, refined_end0=200_100,
                             qc_status=qc, branch_conflict=int(i == 32)))
-        covered = i not in (2, 3)
+        covered = i not in (2, 3, 6)
         summary.append(dict(key, start0=100, end0=200_100, assigned_bp=200_000 if covered else 0,
                             qc_status="ok" if covered else "zero_coverage", median_div_jc="" if i == 4 else 0))
         if covered:
@@ -568,6 +580,9 @@ def test_large_cohort_exposes_every_core_and_preserves_qc_between_stages(tmp_pat
     assert len(data["cli_figures"]["locus_portrait"]) == len(data["turnover_groups"][0]["rows"]) == 33
     table = data["table_rows"]
     assert [r["qc_status"] for r in table[:4]] == ["ok", "edge_truncated", "no_signal", "zero_coverage"]
+    assert data["n_low_confidence"] == p1["n_low_confidence"] == p3["n_low_confidence"] == 2
+    assert table[5]["qc_status"] == table[6]["qc_status"] == "low_confidence"
+    assert table[6]["atom_qc"] == "zero_coverage"
     assert table[32]["branch_conflict"] and not table[0]["branch_conflict"]
     assert table[0]["median_div_jc"] == 0 and table[3]["median_div_jc"] == table[4]["median_div_jc"] == "NA"
     assert data["div_summary"][3]["median_djc"] is None
@@ -738,3 +753,100 @@ def test_advanced_options_and_signal_export_parity(tmp_path, studio_http):
             assert get(url + "tiff").startswith(b"II*\x00")
         pdf = get(url + "pdf")
         assert pdf.startswith(b"%PDF-") and b"/FontFile2" in pdf and b"/Subtype /Image" not in pdf
+
+
+def test_portable_output_can_contain_cwd_but_rejects_runtime_and_input(tmp_path, monkeypatch):
+    state = _GuiState(tmp_path)
+    project = tmp_path / "工作" / "20261216-ycy软件test"
+    app = project / "CentAtom"
+    app.mkdir(parents=True)
+    monkeypatch.chdir(app)
+    genome = tmp_path / "参考基因组及相关注释" / "AGD.fa"
+    genome.parent.mkdir()
+    genome.write_text(">1A\nACGT")
+    runtime = tmp_path / "_MEI123"
+    runtime.mkdir()
+    monkeypatch.setattr(sys, "_MEIPASS", str(runtime), raising=False)
+    for path in (project, app):
+        assert state._prepare_output(path, [genome]) == path.resolve()
+    link = tmp_path / "alias"
+    link.symlink_to(project, target_is_directory=True)
+    for unsafe in (link, Path.home(), Path.home().parent, Path(Path.cwd().anchor),
+                   runtime, runtime / "child", runtime.parent):
+        with pytest.raises(ValueError, match="Unsafe output directory"):
+            state._prepare_output(unsafe, [])
+    alias = app / "genome-link.fa"
+    alias.symlink_to(genome)
+    with pytest.raises(ValueError, match="Input files must be outside"):
+        state._prepare_output(project, [alias])
+    with pytest.raises(ValueError, match="Input files must be outside"):
+        state._prepare_output(genome.parent, [alias])
+
+
+def test_output_validation_precedes_worker_and_genome_scan(tmp_path, monkeypatch):
+    from centatom.gui import server
+
+    state = _GuiState(tmp_path)
+    genome = tmp_path / "input.fa"
+    genome.write_text(">1A\nACGT")
+    out = tmp_path / "output"
+    out.mkdir()
+    marker = out / "run_manifest.json"
+    marker.write_text("previous run")
+    monkeypatch.setattr(server.threading.Thread, "start", lambda *_: pytest.fail("worker started"))
+    monkeypatch.setattr(server, "fasta_sources", lambda *_: pytest.fail("FASTA scan started"))
+    for config in [dict(outdir=genome.parent), dict(outdir=out, truth_bed=marker)]:
+        with pytest.raises(ValueError, match="Input files must be outside"):
+            state.start_job(dict(config, fasta=genome))
+
+    def denied(*, dir):
+        raise PermissionError(f"Cannot write {dir}")
+
+    monkeypatch.setattr(server.tempfile, "TemporaryFile", denied)
+    with pytest.raises(PermissionError, match="Cannot write"):
+        state.start_job(dict(fasta=genome, outdir=out))
+    assert not state.running and state.run_id == 0
+    assert marker.read_text() == "previous run"
+
+
+def test_studio_reports_indexing_and_record_progress_before_payload(tmp_path, monkeypatch):
+    state = _GuiState(tmp_path)
+    genome = tmp_path / "draft.fa"
+    genome.write_text(">Chr1\n" + "N" * 10000 + "\n>Chr2\n" + "N" * 10000)
+    indexing, resume, halfway, finish = (threading.Event() for _ in range(4))
+    prepare = state._prepare_sources
+    update = state._refine_progress
+
+    def pause_scan(*args, **kwargs):
+        indexing.set()
+        assert resume.wait(10)
+        return prepare(*args, **kwargs)
+
+    def pause_progress(done, total):
+        update(done, total)
+        if done == 1:
+            halfway.set()
+            assert finish.wait(10)
+
+    monkeypatch.setattr(state, "_prepare_sources", pause_scan)
+    monkeypatch.setattr(state, "_refine_progress", pause_progress)
+    try:
+        state.start_job(dict(fasta=genome, threads=2))
+        assert indexing.wait(5)
+        snap = state.snapshot()
+        assert snap["overall_pct"] == 8 and snap["step_states"][0]["time"] == "indexing..."
+        assert Path(snap["outdir"]).is_dir()
+        resume.set()
+        assert halfway.wait(5)
+        snap = state.snapshot()
+        assert snap["overall_pct"] == 18 and snap["step_states"][0]["time"] == "1/2"
+        assert snap["payload_version"] == 1
+    finally:
+        resume.set()
+        finish.set()
+    deadline = time.monotonic() + 10
+    while state.running and time.monotonic() < deadline:
+        time.sleep(.01)
+    snap = state.snapshot()
+    assert not snap["running"] and snap["overall_pct"] == 28
+    assert snap["step_states"][0]["status"] == "done" and snap["step_states"][0]["time"].endswith("s")

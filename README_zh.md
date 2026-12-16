@@ -20,7 +20,7 @@
 
 > [!TIP]
 > ### 📦 免配置 ZIP 软件包直接下载（无需安装 `git` 或配置环境！）
-> * **🪟 Windows 10/11 免安装双击桌面版 & CMD 命令行一体包 (`CentAtom-v1.2.0-Windows-x64-Portable.zip`)**：[**👉 前往 GitHub Releases 直接下载最新 Windows 免安装 `.ZIP` 包**](https://github.com/CongyangY/CentAtom/releases/latest)
+> * **🪟 Windows 10/11 免安装双击桌面版 & CMD 命令行一体包 (`CentAtom-v1.2.1-Windows-x64-Portable.zip`)**：[**👉 前往 GitHub Releases 直接下载最新 Windows 免安装 `.ZIP` 包**](https://github.com/CongyangY/CentAtom/releases/latest)
 >   * **图形界面点选即用（全程无黑框）**：下载解压后直接双击 **`CentAtom.exe`** 即可打开纯图形化工作台。包内已预置官方静态编译 `minimap2.exe` (v2.31) 与 C 语言 k-mer 加速扩展，**无需安装 Python、Conda、WSL，也无需配置任何环境变量**。
 >   * **Windows `CMD` / PowerShell 命令行支持**：同目录下附带 **`centatom-cli.exe`**，可在 `CMD` 中直接执行 `centatom-cli.exe run --fasta ...` 等全部子命令。
 > * **📁 源码 `.ZIP` 压缩包下载（适合未安装 `git` 的 Linux / macOS / Python 用户）**：[**👉 直接下载源码 `.ZIP` 压缩包**](https://github.com/CongyangY/CentAtom/archive/refs/heads/main.zip) *（或使用下方的 `git clone`、`conda`、`pip` 方式安装）。*
@@ -47,7 +47,7 @@
 
 ### 方式一：Windows 免安装便携 `.ZIP` 包（双击图形界面 + `CMD` 命令行双用）
 
-1. 从 [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest) 下载 **`CentAtom-v1.2.0-Windows-x64-Portable.zip`**。
+1. 从 [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest) 下载 **`CentAtom-v1.2.1-Windows-x64-Portable.zip`**。
 2. 将压缩包完整解压至任意本地目录（例如 `D:\CentAtom`，极简轻量布局，解压后仅约 35 MB）。
 3. **图形界面点选运行**：直接双击 **`CentAtom.exe`** 即可启动可视化工作台（瞬间弹出动态进度条加载画面，后台静默初始化单文件引擎，全程零黑框）。
 4. **Windows `CMD` 或 PowerShell 命令行运行**：在该文件夹打开 `cmd.exe`，直接运行 `centatom-cli.exe --help` 即可调用全部命令行功能（内置 `bin\minimap2.exe` 会被自动识别）。
@@ -199,6 +199,12 @@ accC	Chr1	genomes/accC.fa.gz	Chr1
   - `--max-portraits N` 按染色体和样本的自然顺序轮流选取基因座，每轮每条染色体选一个材料。默认最多绘制 12 张，设为 `0` 绘制全部。
   - `--signal-track FILE --signal-label "CENH3 ChIP/input"` 支持四列 bedGraph 或带表头的 TSV，可用 gzip 压缩。区间采用从 0 开始的左闭右开坐标，样本名和染色体名须与分析结果匹配。同一基因座有多种分辨率时，仅绘制最小窗口。信号与展示区间重叠时，肖像图增加一条实验轨道，并输出信号与重复条形码对齐的 `fig6c_signal_track_overview`。
   - `fig0_whole_chrom_scan` 对照展示全染色体 15-mer 冗余度与定位评分。重新出图时用 `--refine-dir` 指定精修结果。检测到较长周期时，单体周期谱的横轴可扩展至 2,000 bp。
+
+`run`、`refine` 和桌面版逐个判断完整 FASTA 文件。若最长记录达到 2 Mb，`chr9`、`1A` 等标准染色体名称的记录保留至 500 kb，其他记录的长度下限为最长序列的 1%（最低 500 kb，最高 5 Mb）。核序列达到 2 Mb 时排除常见的细胞器及 EBV 记录。使用 `--min-seq-bp N` 指定固定长度下限，或使用 `--min-seq-bp 0` 保留全部记录。指定清单、`--regions-bed` 或 `--coarse-bed` 时跳过过滤。
+
+处理大型基因组时，若未压缩 FASTA 旁有最新的 samtools `.fai` 文件，CentAtom 可直接读取目标区间。没有该文件时，程序在内存中建立记录索引。桌面版在建立索引前检查输出目录，精修时实时显示已完成的记录数。
+
+`low_confidence` 表示在长度 ≥500 kb 的候选区间中，使用 ≥20 kb 的窗口时，TE 模式定位对比度较弱。阵列折叠或组装缺失可造成此现象，使用边界前请核对组装缺口和独立着丝粒证据。过滤与质控统计见 `run_manifest.json` 的 `input_filter` 和 `qc_counts`。大批量图按页输出，有其他可显示区间时默认省略 `no_signal`，可通过 `--plot-chromosomes` 指定显示。三份绘图汇总表保留全部核心区。
 
 `run` 和 `refine` 支持 `--normalize-chroms`，可将 `chr01` 和 `1` 等名称统一为 `Chr1`，保留原始 FASTA 记录名。请先确认染色体对应关系。桌面版会提示样本间的染色体名称不匹配。展开**高级分析与论文出图选项**可设置比对灵敏度、已知重复库、参照 BED 和实验信号。跨物种模式还可设置染色体名称标准化和核基因距离矩阵（NPZ）。
 

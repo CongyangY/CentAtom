@@ -1,7 +1,6 @@
 """Detect an enriched centromeric repeat platform and polish its two edges."""
 
-from concurrent.futures import ThreadPoolExecutor
-from itertools import islice
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
@@ -16,7 +15,8 @@ except ImportError:
     from ._numerics import rankdata, uniform_filter1d
 
 from .fast_kmer import canonical_kmers, lag_histogram, tfidf_matrix
-from .io_utils import load_sequences, open_text, portrait_keys, portrait_window, read_bed, write_tsv
+from .io_utils import (_fasta_index, _indexed_source, load_sequences, open_text, portrait_keys,
+                       portrait_window, read_bed, write_tsv)
 from .library import _lag_agreement
 
 # These shared defaults apply identically to all organisms. See the DEV calibration.
@@ -44,6 +44,7 @@ _LOCATOR_WINDOW_BP = 250_000
 _COARSE_FLANK_BP = 5_000_000
 _NATIVE_TE_FLANK_BP = 8_000_000
 _TOP_CANDIDATES = 3
+_RAW_SEQUENCE_BUDGET = 2_400_000_000
 
 
 def _redundancy(sequence):
@@ -482,6 +483,11 @@ def _refine_candidate(sequence, *, window_bp=50_000, smooth_bp=1_000_000, thresh
             for a in range(0, length, 50_000)
         ):
             qc = "no_signal"
+    if (qc == "ok" and method == "changepoint" and selected == "te"
+            and length >= 500_000 and window_bp >= 20_000
+            and ((snr < 0.75 and step_contrast < 0.10)
+                 or (snr < 0.50 and (end - start) / length >= 0.25))):
+        qc = "low_confidence"
 
     return {
         "qc_status": qc,
@@ -821,7 +827,7 @@ def _coarse_intervals(sources, path):
     return intervals
 
 
-def _refined_records(sources, threads, settings, intervals, sequence_cache, portraits):
+def _refined_records(sources, threads, settings, intervals, sequence_cache, portraits, progress_callback=None):
     def refine(pair):
         source, sequence = pair
         interval = intervals.get(source.key)
@@ -835,14 +841,45 @@ def _refined_records(sources, threads, settings, intervals, sequence_cache, port
             sequence_cache[key] = source.start0 + a, sequence[a:b]
         return source, result
 
+    total = len(sources)
+    if threads > 1:
+        # Manifests can omit end0. Use the plain FASTA index, or stream an
+        # unknown-length gzip record alone rather than pre-reading it for sizing.
+        largest = 1
+        for src in sources:
+            if src.end0 is None:
+                if src.path.suffix == ".gz":
+                    threads = 1
+                    break
+                src = _indexed_source(src, _fasta_index(src.path))
+            largest = max(largest, src.end0 - src.start0)
+        threads = max(1, min(threads, _RAW_SEQUENCE_BUDGET // largest))
+
     records = load_sequences(sources)
     if threads == 1:
-        yield from map(refine, records)
+        for done, result in enumerate(map(refine, records), 1):
+            if progress_callback:
+                progress_callback(done, total)
+            yield result
         return
+
+    # Only the executor owns raw input pairs. Keep completed results (not
+    # sequences) until earlier loci are ready to write in input order.
+    pending, ready = {}, {}
+    submitted = written = 0
     with ThreadPoolExecutor(max_workers=threads) as executor:
-        while batch := list(islice(records, threads)):
-            yield from executor.map(refine, batch)
-            del batch
+        while written < total:
+            while submitted < total and len(pending) < threads:
+                pending[executor.submit(refine, next(records))] = submitted
+                submitted += 1
+            finished, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in finished:
+                ready[pending.pop(future)] = future.result()
+                if progress_callback:
+                    progress_callback(submitted - len(pending), total)
+            while written in ready:
+                yield ready.pop(written)
+                written += 1
 
 
 def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, threshold_frac=0.5,
@@ -850,7 +887,7 @@ def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, thre
                    telomere_guard_bp=_TELOMERE_GUARD_BP, threads=1, coarse_locator="auto",
                    coarse_trigger_bp=_COARSE_TRIGGER_BP, coarse_flank_bp=None, coarse_bed=None,
                    top_candidates=_TOP_CANDIDATES, min_period=80, max_period=2000,
-                   sequence_cache=None, portrait_loci=None):
+                   sequence_cache=None, portrait_loci=None, progress_callback=None):
     if threads < 1:
         raise ValueError("Refinement requires at least 1 worker")
     worker_threads = min(threads, 8)
@@ -887,7 +924,8 @@ def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, thre
                         min_core_bp=min_core_bp, telomere_guard_bp=telomere_guard_bp, coarse_locator=coarse_locator,
                         coarse_trigger_bp=coarse_trigger_bp, coarse_flank_bp=coarse_flank_bp,
                         top_candidates=top_candidates, min_period=min_period, max_period=max_period)
-        for source, result in _refined_records(sources, worker_threads, settings, intervals, sequence_cache, portrait_loci):
+        for source, result in _refined_records(sources, worker_threads, settings, intervals, sequence_cache,
+                                               portrait_loci, progress_callback):
             offset = source.start0
             start, end = (offset + result[key] for key in ("start0", "end0"))
             refined.append(replace(source, start0=start, end0=end, qc_status=result["qc_status"]))

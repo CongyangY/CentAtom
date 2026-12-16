@@ -204,3 +204,89 @@ def test_zero_coverage_channels_and_homologous_scope(tmp_path):
         assert float(rows[1][prefix + "_REP_Mb"]) == rep / 1e6
         assert rows[1][prefix + "_TE_Mb"] == rows[1][prefix + "_Assigned_Mb"]
         assert float(rows[1][prefix + "_Assigned_Mb"]) == pytest.approx((sat + rep) / 1e6)
+
+
+@pytest.mark.parametrize("homologous_only", [False, True])
+def test_sparse_pairs_and_pooled_turnover_match_full_flow(tmp_path, monkeypatch, homologous_only):
+    from dataclasses import astuple
+    from itertools import combinations
+
+    from centatom import compare as comp
+    from centatom.io_utils import read_tsv
+
+    cores = [("a", "1"), ("b", "1"), ("c", "1"), ("d", "1"), ("a", "2"), ("a", "3")]
+    atoms = [
+        {}, {},
+        {"X": [(121, .011, .96), (9, .012, .95), (15, .16, .33)]},
+        {"Y": [(91, .16, .46)]},
+        {"X": [(721, .011, 1.), (113, .09, .05)], "Y": [(38, .14, .45)]},
+        {"X": [(143, .012, .97)], "Z": [(550, .23, .55)]},
+    ]
+    states = [comp._compress(row) for row in atoms]
+    channels = [{"SAT": sum(bp for values in row.values() for bp, _, _ in values), "REP": 0}
+                for row in atoms]
+
+    def reference(left, right):
+        return {c: exact_partial_flow(left.get(c, comp.EMPTY), right.get(c, comp.EMPTY))
+                for c in sorted(left.keys() | right.keys())}
+
+    def check(values, expected):
+        np.testing.assert_allclose(values, expected, atol=1e-13, rtol=1e-13)
+
+    def shared_only(left, right, **kwargs):
+        assert left.mass_mb.size and right.mass_mb.size
+        return exact_partial_flow(left, right, **kwargs)
+
+    monkeypatch.setattr(comp, "exact_partial_flow", shared_only)
+    groups = {"1": [0, 1, 2, 3], "2": [4], "3": [5]} if homologous_only else {None: range(6)}
+    matrices = {name: np.zeros((6, 6)) for name in METHODS}
+    comp._pairwise(cores, states, list("abcdef"), groups, matrices, tmp_path / "pairs.tsv")
+    pairs = [(i, j) for group in groups.values() for i, j in combinations(group, 2)]
+    for row, (i, j) in zip(read_tsv(tmp_path / "pairs.tsv"), pairs, strict=True):
+        expected = reference(states[i], states[j])
+        fast = within_cluster_flow(states[i], states[j])
+        assert list(fast) == list(expected)
+        for cluster in expected:
+            check(astuple(fast[cluster]), astuple(expected[cluster]))
+        total = comp._aggregate(list(expected.values()))
+        check([float(row[k]) for k in (METHODS[2], "Mass_Residual_Mb", "Duality_Gap")],
+              [total.value, total.residual, total.gap])
+        check(matrices[METHODS[2]][j, i], total.value)
+        assert (row[METHODS[1]] == "") == (not states[i] or not states[j])
+
+    output = comp._turnover(cores, atoms, states, channels, tmp_path, None, homologous_only)
+    details = iter(read_tsv(tmp_path / "turnover_by_cluster.tsv"))
+    changes = iter(read_tsv(tmp_path / "turnover_by_cluster_age.tsv"))
+    ages = [comp._cluster_age_mass(row) for row in atoms]
+    for i, row in enumerate(output):
+        peers = [j for j, (_, chrom) in enumerate(cores) if j != i and chrom == cores[i][1]]
+        if not peers:
+            peers = [i] if homologous_only else [j for j in range(len(cores)) if j != i]
+        source = comp._mean_reference([atoms[j] for j in peers])
+        expected = reference(source, states[i])
+        for c, flow in expected.items():
+            detail = next(details)
+            assert (detail["sample"], detail["chrom"], detail["cluster"]) == (*cores[i], c)
+            for name, value in comp._flow_fields(flow).items():
+                if value == "":
+                    assert detail[name] == ""
+                else:
+                    check(float(detail[name]), value)
+            means = np.mean([ages[j].get(c, comp._AGE_ZEROS) for j in peers], axis=0)
+            for band, x, y in zip(comp._AGE_BANDS, means, ages[i].get(c, comp._AGE_ZEROS)):
+                change = next(changes)
+                assert (change["cluster"], change["age_band"]) == (c, band)
+                check([float(change[k]) for k in ("Source_Mb", "Target_Mb", "Net_Change_Mb")], [x, y, y - x])
+        total = comp._aggregate(list(expected.values()))
+        check([row[name] for name in comp.TURNOVER_FIELDS[:6]], list(comp._flow_fields(total).values())[:6])
+        check(row["Source_SAT_Mb"], np.mean([channels[j]["SAT"] for j in peers]) / 1e6)
+    assert not list(details) and not list(changes)
+
+
+def test_sparse_cityblock_accumulates_each_bin_once():
+    from centatom.compare import _hist_distances
+
+    hist = np.zeros((5, 128))
+    hist[[0, 1, 3, 3, 4], [1, 1, 67, 1, 91]] = [0.1, 0.3, 1.5, 0.4, 0.25]
+    np.testing.assert_allclose(_hist_distances(hist), np.abs(hist[:, None] - hist).sum(axis=2),
+                               atol=1e-13, rtol=1e-13)

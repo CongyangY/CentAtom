@@ -45,6 +45,7 @@ except ImportError:
     from ._numerics import dendrogram, linkage, squareform
 
 from .fast_kmer import canonical_kmers, tfidf_matrix
+from .plot import _group_pages, _page_stem, _raster_dpi
 from .io_utils import (SequenceSource, load_sequences, portrait_keys, portrait_window, read_fasta,
                        read_scan_profiles, read_tsv)
 
@@ -129,7 +130,7 @@ def _save_pub(fig, out_stem: Path, formats=None) -> None:
     for ext in formats or _OUTPUT_FORMATS:
         fig.savefig(
             out_stem.parent / f"{out_stem.name}.{ext}",
-            dpi=300 if ext == "png" else None,
+            dpi=_raster_dpi(fig) if ext == "png" else None,
             bbox_inches="tight",
             pad_inches=0.06,
         )
@@ -319,7 +320,12 @@ def render_whole_chrom_scan_if_profiles_present(
                     "satellite": ("#1D4ED8", "Monomer-gated satellite score"),
                     "te": ("#C86D51", "Local similarity contrast"),
                 }.get(mode, ("#1D4ED8", "Active score"))
-                ax.axvspan(c0 / 1e6, c1 / 1e6, color="#FEF3C7", lw=0, zorder=0)
+                qc = info.get("qc_status")
+                weak = qc == "low_confidence"
+                core_label = "Low confidence" if weak else "Refined core"
+                style = (dict(facecolor="#E2E8F0", edgecolor="#64748B", lw=0.65, ls="--")
+                         if weak else dict(facecolor="#FEF3C7", lw=0))
+                ax.axvspan(c0 / 1e6, c1 / 1e6, zorder=0, **style)
                 for boundary in (c0, c1):
                     ax.axvline(boundary / 1e6, color="#475569", lw=0.65, ls="--", zorder=1)
                 for values, name, col, width in (
@@ -334,9 +340,11 @@ def render_whole_chrom_scan_if_profiles_present(
                         y /= peak
                     line, = ax.plot(x, np.r_[y[0], y, y[-1]], color=col, lw=width, label=name)
                     legend[name] = line
-                legend["Refined core"] = patches.Patch(facecolor="#FEF3C7", label="Refined core")
+                legend[core_label] = patches.Patch(label=core_label, **style)
                 snr = f'{float(info["snr"]):.2f}' if info.get("snr") else "NA"
                 details = f"{mode}   ·   {c0 / 1e6:g}–{c1 / 1e6:g} Mb   ·   SNR {snr}"
+                if qc in {"low_confidence", "edge_truncated"}:
+                    details += "   ·   " + qc.replace("_", " ")
                 spans = _reference_spans(truth_intervals, key)
                 if spans:
                     details += f"   ·   IoU {_reference_iou((c0, c1), spans):.2f}"
@@ -377,9 +385,16 @@ def render_repeat_architecture_figure(
     if truth_intervals:
         leg_handles.insert(0, Line2D([0], [0], color="#8C510A", lw=1.5, label="Reference interval"))
 
-    samples_set = {s for s, _ in cores}
-    multi_sample = len(samples_set) >= 2
+    multi_sample = len({s for s, _ in cores}) >= 2
+    pages = _group_pages(sorted(cores, key=lambda k: k[::-1]), 20 if multi_sample else 48,
+                         200 if multi_sample else 48)
+    for number, keys in enumerate(pages, 1):
+        stem = _page_stem("fig6_repeat_architecture", number, pages)
+        _architecture_page({k: cores[k] for k in keys}, core_extents, truth_intervals,
+                           multi_sample, cmap, leg_handles, output / stem)
 
+
+def _architecture_page(cores, core_extents, truth_intervals, multi_sample, cmap, leg_handles, out_stem):
     with plt.rc_context(_PUB_RC):
         if not multi_sample:
             # Single-genome mode: 1 clean panel comparing all chromosomes on physical Mb scale
@@ -437,7 +452,7 @@ def render_repeat_architecture_figure(
             ax.set_xlim(0.0, max_u * 1.18)
             ax.set_ylim(-0.65, n_rows - 0.35)
             ax.set_xlabel(f"Refined centromere coordinate ({unit_lbl})")
-            sample_only = next(iter(samples_set))
+            sample_only = next(iter(cores))[0]
             ax.set_title(f"{sample_only} centromere physical repeat architecture ({n_rows} chromosomes)", loc="left", pad=8)
             _despine(ax)
             if leg_handles:
@@ -446,7 +461,7 @@ def render_repeat_architecture_figure(
                     ncol=min(3, len(leg_handles[:6])), frameon=False, fontsize=6.8,
                     handlelength=1.0, columnspacing=1.0,
                 )
-            _save_pub(fig, output / "fig6_repeat_architecture")
+            _save_pub(fig, out_stem)
             return
 
         # Multi-sample pangenome mode: facet strictly by homologous chromosome (exact Fig. 3A-B layout!)
@@ -456,13 +471,13 @@ def render_repeat_architecture_figure(
         chrom_list = sorted(by_chrom.keys())
         ncols = min(2, len(chrom_list))
         nrows = math.ceil(len(chrom_list) / ncols)
-        max_accs = max(len(v) for v in by_chrom.values())
-        panel_h = max(1.9, 0.34 * max_accs + 0.75)
-        fig_h = nrows * panel_h + 1.15
+        row_heights = [max(1.9, 0.34 * max(len(by_chrom[c]) for c in chrom_list[i:i + ncols]) + 0.75)
+                       for i in range(0, len(chrom_list), ncols)]
+        fig_h = sum(row_heights) + 1.15
         fig_w = 4.3 * ncols + 0.8
         fig = plt.figure(figsize=(fig_w, fig_h))
         gs = gridspec.GridSpec(
-            nrows, ncols, figure=fig,
+            nrows, ncols, figure=fig, height_ratios=row_heights,
             wspace=0.30, hspace=0.44,
             left=0.11 if ncols == 2 else 0.16, right=0.97,
             top=1.0 - min(0.22, 0.85 / fig_h), bottom=min(0.14, 0.55 / fig_h),
@@ -534,7 +549,7 @@ def render_repeat_architecture_figure(
                 ncol=min(3, len(leg_handles[:6])), frameon=False, fontsize=6.8,
                 handlelength=1.0, columnspacing=1.0,
             )
-        _save_pub(fig, output / "fig6_repeat_architecture")
+        _save_pub(fig, out_stem)
 
 
 # ==============================================================================

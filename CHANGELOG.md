@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 — 2026-12-16
+
+- **Draft assemblies.** The CLI and Desktop Studio use the same per-FASTA organelle filter and adaptive scaffold cutoff (1% of the longest sequence, bounded to 500 kb–5 Mb). Standard chromosome names retain the 500 kb threshold when the assembly has a record of at least 2 Mb. `--min-seq-bp 0` retains all records. Explicit manifests and BED inputs bypass filtering. Run manifests report exclusions and QC counts.
+- **Weak localization.** `low_confidence` flags weak TE changepoints on candidates at least 500 kb long with windows of 20 kb or larger, without moving boundaries. The CLI, whole-chromosome scan, spatial refinement panels and bilingual Studio warning explain the flag. Collapsed or unassembled arrays are possible causes.
+- **Large genomes and Windows Studio.** Studio checks output permissions before indexing and accepts a portable launch folder or its parent when safe. Progress tracks completed records. Plain FASTAs use a current `.fai` or an in-memory index from a chunked scan. Refinement limits concurrent raw sequence bytes and preserves output order.
+- **Sparse comparisons.** Empty and disjoint clusters use closed-form flow costs. Leave-one-out references reuse pooled cell sums. Streaming pair and turnover tables keeps zero-coverage records in the comparisons.
+- **Large figures.** Age, turnover, spatial gradient and repeat architecture plots paginate large cohorts. PNG export limits raster dimensions. Plots omit `no_signal` loci by default when informative loci exist, while summary tables retain every core.
+
 ## 1.2.0 — 2026-12-16
 
 - **Localization and experimental tracks.** `fig0_whole_chrom_scan` shows genome-wide redundancy and localization scores with refined boundaries and optional reference overlap. `--signal-track` and `--signal-label` align continuous ChIP-seq or other bedGraph/TSV data with repeat barcodes in five-track portraits and `fig6c_signal_track_overview`. Each locus uses the finest supplied resolution.

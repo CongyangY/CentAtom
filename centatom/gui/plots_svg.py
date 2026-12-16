@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from collections import Counter, defaultdict
 import io
+import json
 from pathlib import Path
 import re
 import struct
@@ -728,7 +729,8 @@ def _refine_payload(refine_dir, rows):
             "branch_conflict": str(row.get("branch_conflict", "")).lower() in ("1", "true"),
             "sat_pct": None, "rep_pct": None, "median_div_jc": "NA",
         })
-    return {"n_samples": n_samples, "n_cores": len(table), "table_rows": table, "dual_scan_list": scans}
+    return {"n_samples": n_samples, "n_cores": len(table), "table_rows": table, "dual_scan_list": scans,
+            "n_low_confidence": sum(r["qc_status"] == "low_confidence" for r in table)}
 
 
 def _atom_payload(atom_dir, summary, previous, truth_intervals=None):
@@ -921,6 +923,9 @@ def build_studio_payload(outdir: Path, *, stage=None, previous=None, truth_inter
     refine_dir, atom_dir = outdir / "refine", outdir / "atomize"
     payload = dict(previous or {})
     if previous is None:
+        manifest = outdir / "run_manifest.json"
+        if manifest.is_file():
+            payload["input_filter"] = json.loads(manifest.read_text(encoding="utf-8")).get("input_filter", {})
         ref = refine_dir / "refine_summary.tsv"
         payload.update(_refine_payload(refine_dir, read_tsv(ref) if ref.is_file() else []))
         payload.update(_homolog_diagnostics(payload["table_rows"]))

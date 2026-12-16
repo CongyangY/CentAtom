@@ -1,5 +1,6 @@
 """Headless PNG and vector PDF figures for the CentAtom result tables."""
 
+import csv
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -64,9 +65,40 @@ _OUTPUT_FORMATS = ("png", "pdf")
 _ALLOWED_FORMATS = ("png", "pdf", "svg")
 
 
+def _raster_dpi(fig):
+    # Leave room for tight bounding boxes. Even very tall external panels must fit Agg.
+    longest = max(1., fig.get_figwidth(), fig.get_figheight())
+    return min(300, max(1, int(55_000 / longest)))
+
+
+def _group_pages(keys, max_groups, max_rows):
+    """Keep chromosomes together unless a single cohort exceeds the row limit."""
+    groups = defaultdict(list)
+    for key in keys:
+        groups[key[1]].append(key)
+    pages = []
+    page = []
+    count = 0
+    for group in groups.values():
+        for start in range(0, len(group), max_rows):
+            block = group[start:start + max_rows]
+            if count == max_groups or len(page) + len(block) > max_rows:
+                pages.append(page)
+                page, count = [], 0
+            page.extend(block)
+            count += 1
+    if page:
+        pages.append(page)
+    return pages
+
+
+def _page_stem(base, number, pages):
+    return base if len(pages) == 1 else f"{base}_p{number}"
+
+
 def _save(fig, output, stem):
     for suffix in _OUTPUT_FORMATS:
-        fig.savefig(output / f"{stem}.{suffix}", dpi=300 if suffix == "png" else None)
+        fig.savefig(output / f"{stem}.{suffix}", dpi=_raster_dpi(fig) if suffix == "png" else None)
     plt.close(fig)
 
 
@@ -156,7 +188,16 @@ def _recent_summary(cores, cluster_labels, output):
     return rows
 
 
-def _age_figure(cores, cluster_labels, output):
+def _age_figure(cores, cluster_labels, output, stats=None):
+    if stats is None:
+        stats = _recent_summary(cores, cluster_labels, output)
+    pages = _group_pages(cores, 24, 60)
+    for number, keys in enumerate(pages, 1):
+        _age_page({k: cores[k] for k in keys}, cluster_labels, output, stats,
+                  _page_stem("fig1_age_landscape", number, pages))
+
+
+def _age_page(cores, cluster_labels, output, stats, stem):
     totals = Counter()
     groups = defaultdict(list)
     all_div, all_bp = [], []
@@ -203,7 +244,6 @@ def _age_figure(cores, cluster_labels, output):
             bins[palette_order[category]] = np.histogram(values, histogram_edges, weights=weights)[0]
         spectra[key] = bins
 
-    stats = _recent_summary(cores, cluster_labels, output)
     age_cols = 2 if len(groups) > 6 else 1
     age_rows = (len(groups) + age_cols - 1) // age_cols
     height = max(4.2, 1.42 * age_rows, 0.235 * len(cores)) + 2.00
@@ -290,7 +330,7 @@ def _age_figure(cores, cluster_labels, output):
     fraction_ax.tick_params(axis="y", labelsize=8)
     text_ax.set_title("Median dJC    Dominant cluster or family", loc="left", fontsize=8, pad=6)
     text_ax.set_axis_off()
-    _save(fig, output, "fig1_age_landscape")
+    _save(fig, output, stem)
 
 
 def _mantel_panels(compare_dir, chromosomes):
@@ -325,12 +365,14 @@ def _mantel_number(value):
         return np.nan
 
 
-def _distance_figure(compare_dir, output, chromosomes):
+def _distance_figure(compare_dir, output, chromosomes, cores=None):
     with np.load(compare_dir / "distance_matrices.npz", allow_pickle=False) as archive:
         matrix = archive["div_hist_abs_l1"]
         labels = archive["core_ids"]
         selected = ~archive["zero_coverage"] if "zero_coverage" in archive else np.ones(len(labels), dtype=bool)
-        if chromosomes:
+        if cores is not None and "core_samples" in archive:
+            selected &= [key in cores for key in zip(archive["core_samples"], archive["core_chromosomes"])]
+        elif chromosomes:
             selected &= np.isin(archive["core_chromosomes"], list(chromosomes))
         matrix, labels = matrix[np.ix_(selected, selected)], labels[selected]
         if not len(labels):
@@ -342,6 +384,8 @@ def _distance_figure(compare_dir, output, chromosomes):
     label_room = max(0.85, 0.061 * longest_label + 0.25)
     height = max(4.5 + label_room, 0.185 * n + 2.15 + label_room, 2.75 * len(groups) + 1.5)
     heat_width = max(5.4 if groups else 7.8, 0.19 * n + 2.6)
+    # Bound the square raster's memory as well as its pixel dimensions.
+    height, heat_width = min(40., height), min(40., heat_width)
     fig = plt.figure(figsize=(heat_width + (7.2 if groups else 0), height))
     subtitle = "Each heatmap cell compares two cores. Darker blue means greater difference in repeat mass and divergence."
     if groups:
@@ -382,8 +426,9 @@ def _distance_figure(compare_dir, output, chromosomes):
         vmax=float(matrix.max()) or 1, shading="flat",
     )
     heatmap.set_title("Absolute histogram distance", loc="left", pad=8)
-    heatmap.set_xticks(ticks, reordered, rotation=51, ha="right", rotation_mode="anchor")
-    heatmap.set_yticks(ticks, reordered)
+    stride = max(1, (n + 199) // 200)
+    heatmap.set_xticks(ticks[::stride], reordered[::stride], rotation=51, ha="right", rotation_mode="anchor")
+    heatmap.set_yticks(ticks[::stride], reordered[::stride])
     heatmap.tick_params(axis="both", length=0, labelsize=8, pad=3)
     colorbar = fig.colorbar(artist, cax=scale)
     colorbar.solids.set_rasterized(False)
@@ -437,19 +482,32 @@ def _legacy_flow_labels(compare_dir, cores):
     return result
 
 
-def _age_change_matrix(compare_dir, displayed_keys):
+def _age_changes(compare_dir, displayed_keys):
     path = compare_dir / "turnover_by_cluster_age.tsv"
     if not path.exists():
         return None
     bands = {name: i for i, name in enumerate(_AGE_BANDS)}
+    changes = defaultdict(list)
+    with path.open(encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle, delimiter="\t"):
+            key = row["sample"], row["chrom"]
+            if key in displayed_keys and (delta := float(row["Net_Change_Mb"])):
+                changes[key].append((row["cluster"], bands[row["age_band"]], delta))
+    return changes
+
+
+def _age_change_matrix(compare_dir, displayed_keys, changes=None):
+    if changes is None:
+        changes = _age_changes(compare_dir, displayed_keys)
+    if changes is None:
+        return None
     sizes = Counter(chrom for _, chrom in displayed_keys)
     groups = sorted(sizes)
     indices = {chrom: i for i, chrom in enumerate(groups)}
-    mass = defaultdict(lambda: np.zeros((len(groups), len(bands))))
-    for row in read_tsv(path):
-        chrom = row["chrom"]
-        if (row["sample"], chrom) in displayed_keys:
-            mass[row["cluster"]][indices[chrom], bands[row["age_band"]]] += float(row["Net_Change_Mb"])
+    mass = defaultdict(lambda: np.zeros((len(groups), len(_AGE_BANDS))))
+    for key in sorted(displayed_keys):
+        for cluster, band, delta in changes.get(key, ()):
+            mass[cluster][indices[key[1]], band] += delta
     group_sizes = np.array([sizes[chrom] for chrom in groups])[:, None]
     for matrix in mass.values():
         matrix /= group_sizes
@@ -464,7 +522,16 @@ def _flux_figure(compare_dir, output, cores, cluster_labels):
     rows.sort(key=lambda row: (row["chrom"], row["sample"]))
     legacy = (_legacy_flow_labels(compare_dir, cores)
               if rows and "dominant_destruction_cluster" not in rows[0] else {})
-    flux = _age_change_matrix(compare_dir, {(r["sample"], r["chrom"]) for r in rows})
+    indexed = {(r["sample"], r["chrom"]): r for r in rows}
+    changes = _age_changes(compare_dir, indexed)
+    pages = _group_pages(indexed, 48, 48) or [[]]
+    for number, keys in enumerate(pages, 1):
+        flux = _age_change_matrix(compare_dir, keys, changes) if changes is not None else None
+        _flux_page([indexed[k] for k in keys], cores, cluster_labels, legacy, flux, output,
+                   _page_stem("fig3_turnover_flux", number, pages))
+
+
+def _flux_page(rows, cores, cluster_labels, legacy, flux, output, stem):
     groups, changes = flux if flux is not None else ([], [])
     a_height = max(1.65, 0.35 * len(rows))
     b_height = max(1.65, 0.31 * len(changes)) if changes else 0.55
@@ -580,7 +647,7 @@ def _flux_figure(compare_dir, output, cores, cluster_labels):
         bands = "   ·   ".join(_AGE_LABELS)
         heat.set_xlabel("Mean target minus reference (Mb per displayed pair)"
                         + (f"\n{bands}" if len(groups) > 1 else ""))
-    _save(fig, output, "fig3_turnover_flux")
+    _save(fig, output, stem)
 
 
 def _bed_intervals(path):
@@ -750,7 +817,8 @@ def _spatial_page(cores, core_extents, summary, profiles, truth, output, stem):
         mode = ref.get("selected_mode") if ref is not None and ref.get("method") != "threshold" else None
         low, high = _plot_signal(ax, scoring, mode) if scoring else (0, 1)
         scale_range = high - low or 1
-        title = _panel(panel, _label(key, core_extents)) + (f"  [{mode}]" if mode else "")
+        status = ", low confidence" if ref and ref.get("qc_status") == "low_confidence" else ""
+        title = _panel(panel, _label(key, core_extents)) + (f"  [{mode}{status}]" if mode else "")
         ax.set_title(title, loc="left", pad=4)
         if ref is not None:
             call = core_extents[key]
@@ -875,12 +943,21 @@ def _gradient_composition(ax, matrices, x):
     ax.set_yticks([0, 25, 50, 75, 100])
 
 
-def _gradient_figure(cores, core_extents, output):
-    data = _gradient_data(cores, core_extents, output)
+def _gradient_figure(cores, core_extents, output, data=None):
+    if data is None:
+        data = _gradient_data(cores, core_extents, output)
     grouped = defaultdict(list)
     one_sample = len({sample for sample, _ in cores}) == 1
-    for (_, chrom), pair in data.items():
-        grouped["All displayed cores" if one_sample else chrom].append(pair)
+    for key in cores:
+        grouped["All displayed cores" if one_sample else key[1]].append(data[key])
+    groups = list(grouped)
+    pages = [groups[i:i + 20] for i in range(0, len(groups), 20)]
+    for number, page in enumerate(pages, 1):
+        _gradient_page({g: grouped[g] for g in page}, one_sample, output,
+                       _page_stem("fig5_spatial_age_gradient", number, pages))
+
+
+def _gradient_page(grouped, one_sample, output, stem):
     height = 2.37 * len(grouped) + 2.18
     fig = plt.figure(figsize=(13.1, height))
     _title(fig, "Spatial repeat divergence from core edge to midpoint",
@@ -922,7 +999,7 @@ def _gradient_figure(cores, core_extents, output):
             else:
                 panel.tick_params(labelbottom=False)
         _gradient_composition(bars, [m for m, _ in pairs], x)
-    _save(fig, output, "fig5_spatial_age_gradient")
+    _save(fig, output, stem)
 
 
 _FIGURE_GUIDE = """# How to read the CentAtom figures | CentAtom 图表导读
@@ -932,6 +1009,10 @@ _FIGURE_GUIDE = """# How to read the CentAtom figures | CentAtom 图表导读
 Gray shows raw 15-mer redundancy. Blue shows the monomer-gated satellite score and terracotta shows local similarity contrast in TE mode. Each trace is scaled to its positive peak, retaining negative contrast. Dashed lines bound the refined core. The gold bar marks the supplied reference. IoU measures overlap with the union of its intervals. SNR comes from refinement. Score heights are relative within a locus.
 
 灰线为原始 15-mer 冗余度，蓝线为经单体周期筛选的卫星重复评分，红褐线为转座元件模式下的局部相似性对比度。各曲线按自身正峰值归一化，保留负值。虚线标记精修边界，金色横条为外部参照。IoU 表示精修区间与参照区间并集的交并比，SNR 为精修信噪比。
+
+A muted, dashed interval marked `low_confidence` has weak TE localization contrast. Collapsed or missing repeats can produce this pattern. Check assembly gaps and independent centromere evidence before interpreting the boundaries. Panels omit `no_signal` loci when other loci are available unless explicitly selected. The summary tables retain every core.
+
+灰色虚线框标记的 `low_confidence` 区间具有较弱的转座元件定位信号，可能与重复阵列折叠或组装缺失有关。解读边界前请核对组装缺口和独立着丝粒证据。存在其他可显示区间时，图中默认省略未指定的 `no_signal` 记录，汇总表保留全部核心区。
 
 ## Fig. 1 · Repeat divergence landscape | 重复序列分化景观
 
@@ -1058,9 +1139,13 @@ def plot_results(
     if isinstance(chromosomes, str):
         chromosomes = chromosomes.split(",")
     chromosomes = {chrom.strip() for chrom in chromosomes if chrom.strip()} if chromosomes else set()
-    cores, core_extents, cluster_labels = _read_atoms(atomize_path, chromosomes)
+    cores, core_extents, cluster_labels = _read_atoms(atomize_path, None)
     if not cores:
         raise ValueError("atomize_summary.tsv contains no cores to plot")
+
+    available = {chrom for _, chrom in cores}
+    if unknown := chromosomes - available:
+        raise ValueError(f"Unknown chromosomes to plot: {', '.join(sorted(unknown))}")
 
     if isinstance(portrait_chromosomes, str):
         portrait_chromosomes = portrait_chromosomes.split(",")
@@ -1070,10 +1155,19 @@ def plot_results(
         else set()
     )
     if portrait_chrom_set:
-        available = {chrom for _, chrom in cores}
         if unknown := portrait_chrom_set - available:
             raise ValueError(f"Unknown chromosomes for locus portraits: {', '.join(sorted(unknown))}")
 
+    # Only the visual selection changes. Tables always cover the full atomized input.
+    stats = _recent_summary(cores, cluster_labels, output)
+    gradients = _gradient_data(cores, core_extents, output)
+    if chromosomes:
+        cores = {k: v for k, v in cores.items() if k[1] in chromosomes}
+    elif refine_dir is not None and (refine_dir / "refine_summary.tsv").is_file():
+        flat = {(r["sample"], r["chrom"]) for r in read_tsv(refine_dir / "refine_summary.tsv")
+                if r.get("qc_status") == "no_signal"}
+        cores = {k: v for k, v in cores.items() if k not in flat or k[1] in portrait_chrom_set} or cores
+    core_extents = {k: core_extents[k] for k in cores}
     multi_sample = len({sample for sample, _ in cores}) >= 2
     truth_intervals = _bed_intervals(truth_bed)
     signal_tracks = load_signal_tracks(signal_track) if signal_track else {}
@@ -1084,17 +1178,14 @@ def plot_results(
     _OUTPUT_FORMATS = fmt_tuple
     plot_manuscript._OUTPUT_FORMATS = fmt_tuple
     try:
-        if preview:
-            _recent_summary(cores, cluster_labels, output)
-            _gradient_data(cores, core_extents, output)
-        else:
+        if not preview:
             with plt.rc_context(_STYLE):
-                _age_figure(cores, cluster_labels, output)
+                _age_figure(cores, cluster_labels, output, stats)
                 if multi_sample:
-                    _distance_figure(compare_dir, output, chromosomes)
+                    _distance_figure(compare_dir, output, chromosomes, cores)
                     _flux_figure(compare_dir, output, cores, cluster_labels)
                 _spatial_figure(cores, core_extents, refine_dir, truth_intervals, output)
-                _gradient_figure(cores, core_extents, output)
+                _gradient_figure(cores, core_extents, output, gradients)
             if refine_dir is not None:
                 render_whole_chrom_scan_if_profiles_present(refine_dir, core_extents, truth_intervals, output,
                                                             chromosomes=chromosomes, formats=fmt_tuple)

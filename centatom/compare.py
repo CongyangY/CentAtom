@@ -1,7 +1,9 @@
 """Compare assigned repeat mass and solve exact within-cluster partial flow."""
 
 import csv
+from collections import defaultdict
 from dataclasses import dataclass
+from io import StringIO
 from itertools import combinations
 from pathlib import Path
 
@@ -66,8 +68,19 @@ def exact_partial_flow(source, target, *, div_scale=DIV_SCALE, penalty=UNMATCHED
     0.05 JC units. Among minimum-cost plans maximize actually matched mass.
     """
     a, b = source.mass_mb, target.mass_mb
-    source_total, target_total = float(a.sum()), float(b.sum())
     cutoff = 2.0 * penalty
+    if a.size == b.size == 1:
+        # A single arc transports the smaller mass whenever its cost is at
+        # or below the two unmatched penalties, including the tie.
+        x, y = float(a[0]), float(b[0])
+        cost = abs(float(source.div_jc[0]) - float(target.div_jc[0])) / div_scale
+        cost += 0.5 * abs(float(source.integrity[0]) - float(target.integrity[0]))
+        moved = min(x, y) if cost <= cutoff else 0.
+        created, destroyed = y - moved, x - moved
+        value = moved * cost + penalty * (created + destroyed)
+        return Flow(x, y, moved, created, destroyed, created * float(target.div_jc[0]),
+                    destroyed * float(source.div_jc[0]), value, value, 0.)
+    source_total, target_total = float(a.sum()), float(b.sum())
     ground = (
         np.abs(source.div_jc[:, None] - target.div_jc[None, :]) / div_scale
         + 0.5 * np.abs(source.integrity[:, None] - target.integrity[None, :])
@@ -153,32 +166,47 @@ def exact_partial_flow(source, target, *, div_scale=DIV_SCALE, penalty=UNMATCHED
 EMPTY = StateMass(*(np.empty(0) for _ in range(3)))
 
 
+def _unmatched(state, *, source, penalty=UNMATCHED_PENALTY):
+    mass = float(state.mass_mb.sum())
+    moment = float(state.mass_mb @ state.div_jc)
+    cost = penalty * mass
+    if source:
+        return Flow(mass, 0., 0., 0., mass, 0., moment, cost, cost, 0.)
+    return Flow(0., mass, 0., mass, 0., moment, 0., cost, cost, 0.)
+
+
 def within_cluster_flow(source, target, *, div_scale=DIV_SCALE, penalty=UNMATCHED_PENALTY):
     """Solve independently over the union of explicit cluster IDs."""
-    return {
-        cluster: exact_partial_flow(
-            source.get(cluster, EMPTY), target.get(cluster, EMPTY),
-            div_scale=div_scale, penalty=penalty,
-        )
-        for cluster in sorted(source.keys() | target.keys())
-    }
+    flows = {}
+    for cluster in sorted(source.keys() | target.keys()):
+        if cluster not in target:
+            flows[cluster] = _unmatched(source[cluster], source=True, penalty=penalty)
+        elif cluster not in source:
+            flows[cluster] = _unmatched(target[cluster], source=False, penalty=penalty)
+        else:
+            flows[cluster] = exact_partial_flow(source[cluster], target[cluster], div_scale=div_scale, penalty=penalty)
+    return flows
 
 
-def _compress(rows):
-    # Common cell boundaries, sample-specific mass-weighted node centroids.
-    states = {}
+def _cell_sums(rows):
+    """Keep the original integer cell IDs and sufficient statistics in bp."""
+    cells = {}
     for cluster, data in rows.items():
         bp, div, integrity = np.asarray(data, dtype=float).T
         i = np.minimum((integrity * INTEGRITY_CELL_COUNT).astype(int), INTEGRITY_CELL_COUNT - 1)
         d = np.floor(div / DIV_CELL).astype(int)
-        _, cell = np.unique(d * INTEGRITY_CELL_COUNT + i, return_inverse=True)
-        mass = np.bincount(cell, weights=bp)
-        states[cluster] = StateMass(
-            mass / 1e6,
-            np.bincount(cell, weights=bp * div) / mass,
-            np.bincount(cell, weights=bp * integrity) / mass,
-        )
-    return states
+        ids, cell = np.unique(d * INTEGRITY_CELL_COUNT + i, return_inverse=True)
+        cells[cluster] = ids, np.column_stack([np.bincount(cell, weights=w) for w in (bp, bp * div, bp * integrity)])
+    return cells
+
+
+def _centroids(sums, count=1):
+    bp, div, integrity = sums.T
+    return StateMass(bp / (count * 1e6), div / bp, integrity / bp)
+
+
+def _compress(rows):
+    return {c: _centroids(sums) for c, (_, sums) in _cell_sums(rows).items()}
 
 
 def _read_atoms(atomize_dir):
@@ -229,6 +257,22 @@ def _histograms(atom_rows, edges):
                 cell = np.searchsorted(edges, div, side="right")
                 hist[i, j * n_bins:(j + 1) * n_bins] = np.bincount(cell, weights=bp, minlength=n_bins) / 1e6
     return hist
+
+
+def _hist_distances(hist):
+    # For sparse profiles, update only pairs touched by a nonempty bin.
+    # Accumulate in original column order, exactly as cityblock does.
+    if hist.size and np.count_nonzero(hist) < hist.size / 32:
+        distances = np.zeros((len(hist), len(hist)))
+        for column in hist.T:
+            rows = np.flatnonzero(column)
+            if rows.size:
+                delta = np.abs(column[rows, None] - column)
+                distances[rows] += delta
+                delta[:, rows] = 0  # Both occupied: already counted in the row update.
+                distances[:, rows] += delta.T
+        return distances
+    return squareform(pdist(hist, metric="cityblock"))
 
 
 def _weighted_edges(atom_rows, n_bins):
@@ -317,70 +361,155 @@ def _dominant_change(flows, field):
     return (cluster, amount) if amount > FLOW_TOL else ("", 0.0)
 
 
-def _channel_mean(channels, indices, channel):
-    masses = [channels[j][channel] for j in indices]
-    return "" if None in masses else sum(masses) / (len(masses) * 1e6)
+def _pool_cells(cells, indices):
+    by_cluster = defaultdict(list)
+    for i in indices:
+        for cluster, data in cells[i].items():
+            by_cluster[cluster].append(data)
+    pool = {}
+    for cluster, pieces in by_cluster.items():
+        ids, sums = zip(*pieces)
+        unique, inverse = np.unique(np.concatenate(ids), return_inverse=True)
+        total = np.zeros((len(unique), 3))
+        np.add.at(total, inverse, np.concatenate(sums))
+        pool[cluster] = unique, total
+    return pool
 
 
-def _turnover(cores, atom_rows, states, channels, outdir, references, homologous_only):
+def _leave_one_out(pooled, current, count):
+    ids, sums = pooled
+    own_ids, own = current
+    remaining = sums.copy()
+    remaining[np.searchsorted(ids, own_ids)] -= own
+    return _centroids(remaining[remaining[:, 0] > 0], count)
+
+
+def _tsv_line(values):
+    """Quote identifiers once for reuse in the large, repetitive pair and age tables."""
+    buffer = StringIO()
+    csv.writer(buffer, delimiter="\t", lineterminator="\n").writerow(values)
+    return buffer.getvalue()
+
+
+def _turnover_rows(cluster, flow, source_age, target_age):
+    detail = _tsv_line((cluster, *_flow_fields(flow).values()))
+    ages = [_tsv_line((cluster, band, x, y, y - x)) for band, x, y in zip(_AGE_BANDS, source_age, target_age)]
+    return detail, ages
+
+
+class _ReferencePool:
+    """One reference group. Only clusters present in the omitted core change."""
+
+    def __init__(self, indices, cells, ages, channels, omit_self):
+        self.omit_self = omit_self
+        self.count = len(indices) - int(omit_self)
+        self.cells = _pool_cells(cells, indices)
+        self.ages = defaultdict(lambda: np.zeros(len(_AGE_BANDS)))
+        for i in indices:
+            for c, values in ages[i].items():
+                self.ages[c] += values
+        self.channels = {}
+        for ch in ("SAT", "REP"):
+            masses = [channels[i][ch] for i in indices]
+            self.channels[ch] = sum(m or 0 for m in masses), masses.count(None)
+        # Cache both the solution and the output fields for unchanged source-only clusters.
+        self.flows, self.rows = {}, {}
+        for c, (_, sums) in self.cells.items():
+            flow = _unmatched(_centroids(sums, self.count), source=True)
+            self.flows[c] = flow
+            self.rows[c] = _turnover_rows(c, flow, self.ages[c] / self.count, _AGE_ZEROS)
+
+    def channel_mean(self, target, ch):
+        total, missing = self.channels[ch]
+        if self.omit_self:
+            total -= target[ch] or 0
+            missing -= int(target[ch] is None)
+        return "" if missing else total / (self.count * 1e6)
+
+    def compare(self, target, cells, ages):
+        flows = self.flows.copy()
+        rows = self.rows.copy()
+        for c, state in target.items():
+            source_age = self.ages.get(c, _AGE_ZEROS)
+            if self.omit_self:
+                source = _leave_one_out(self.cells[c], cells[c], self.count)
+                source_age = source_age - ages[c]
+            elif c in self.cells:
+                source = _centroids(self.cells[c][1], self.count)
+            else:
+                source = EMPTY
+            flow = (exact_partial_flow(source, state) if source.mass_mb.size
+                    else _unmatched(state, source=False))
+            flows[c] = flow
+            rows[c] = _turnover_rows(c, flow, source_age / self.count, ages[c])
+        return flows, rows
+
+
+def _turnover(cores, atom_rows, states, channels, outdir, references, homologous_only, *, cells=None):
     samples = {sample for sample, _ in cores}
     selected = set(references or ())
     if selected - samples:
         raise ValueError(f"Reference sample(s) missing: {', '.join(sorted(selected - samples))}")
-    summaries, details, age_details = [], [], []
-    reference_state = {}
-    age = [_cluster_age_mass(rows) for rows in atom_rows]
-    for i, ((sample, chrom), target) in enumerate(zip(cores, states)):
-        same_chrom = [j for j, (_, ch) in enumerate(cores) if ch == chrom]
-        if selected:
-            indices = tuple(j for j in same_chrom if cores[j][0] in selected)
-            if not indices:
-                raise ValueError(f"No specified reference samples on {chrom}")
-            reference = ",".join(cores[j][0] for j in indices) + " (mean)"
-        elif len(same_chrom) > 1:
-            indices = tuple(j for j in same_chrom if j != i)
-            reference = "Other samples (mean)"
-        elif len(cores) > 1 and not homologous_only:
-            indices = tuple(j for j in range(len(cores)) if j != i)
-            reference = "Other chromosomes (mean)"
-        else:
-            indices = (i,)
-            reference = "Self"
-        if indices not in reference_state:
-            reference_state[indices] = _mean_reference([atom_rows[j] for j in indices])
-        source = reference_state[indices]
-        flows = within_cluster_flow(source, target)
-        common = dict(sample=sample, chrom=chrom, Reference=reference)
-        for cluster, flow in flows.items():
-            details.append(dict(**common, cluster=cluster, **_flow_fields(flow)))
-        gain, gain_mb = _dominant_change(flows, "creation")
-        loss, loss_mb = _dominant_change(flows, "destruction")
-        total = _aggregate(list(flows.values()))
-        summaries.append(dict(
-            **common, **_flow_fields(total),
-            Source_Assigned_Mb=total.source, Target_Assigned_Mb=total.target,
-            Source_SAT_Mb=_channel_mean(channels, indices, "SAT"),
-            Source_REP_Mb=_channel_mean(channels, indices, "REP"),
-            Target_SAT_Mb=_channel_mean(channels, (i,), "SAT"),
-            Target_REP_Mb=_channel_mean(channels, (i,), "REP"),
-            qc_status="ok" if target else "zero_coverage",
-            dominant_creation_cluster=gain, dominant_creation_mb=gain_mb,
-            dominant_destruction_cluster=loss, dominant_destruction_mb=loss_mb,
-        ))
-        for cluster in flows:
-            reference_mass = sum(age[j].get(cluster, _AGE_ZEROS) for j in indices) / len(indices)
-            target_mass = age[i].get(cluster, _AGE_ZEROS)
-            for band, x, y in zip(_AGE_BANDS, reference_mass, target_mass):
-                age_details.append(dict(**common, cluster=cluster, age_band=band, Source_Mb=x,
-                                        Target_Mb=y, Net_Change_Mb=y-x))
     prefix = ("sample", "chrom", "Reference")
+    summaries = []
+    if cells is None:
+        cells = [_cell_sums(rows) for rows in atom_rows]
+    ages = [_cluster_age_mass(rows) for rows in atom_rows]
+    by_chrom = defaultdict(list)
+    for i, (_, chrom) in enumerate(cores):
+        by_chrom[chrom].append(i)
+    pools = {}
+    with open_text(outdir / "turnover_by_cluster.tsv", "wt") as detail_file, \
+            open_text(outdir / "turnover_by_cluster_age.tsv", "wt") as age_file:
+        detail_file.write(_tsv_line(prefix + ("cluster",) + TURNOVER_FIELDS))
+        age_file.write(_tsv_line(prefix + ("cluster", "age_band", "Source_Mb", "Target_Mb", "Net_Change_Mb")))
+        for i, ((sample, chrom), target) in enumerate(zip(cores, states)):
+            same_chrom = by_chrom[chrom]
+            use_all = not selected and len(same_chrom) == 1 and len(cores) > 1 and not homologous_only
+            group = None if use_all else chrom
+            if group not in pools:
+                indices = range(len(cores)) if use_all else same_chrom
+                if selected:
+                    indices = [j for j in indices if cores[j][0] in selected]
+                    if not indices:
+                        raise ValueError(f"No specified reference samples on {chrom}")
+                    reference = ",".join(cores[j][0] for j in indices) + " (mean)"
+                elif use_all:
+                    reference = "Other chromosomes (mean)"
+                elif len(indices) > 1:
+                    reference = "Other samples (mean)"
+                else:
+                    reference = "Self"
+                omit_self = not selected and len(indices) > 1
+                pools[group] = reference, _ReferencePool(indices, cells, ages, channels, omit_self)
+            reference, pool = pools[group]
+            flows, rows = pool.compare(target, cells[i], ages[i])
+            common = _tsv_line((sample, chrom, reference, ""))[:-1]
+            ordered = {c: flows[c] for c in sorted(flows)}
+            for cluster in ordered:
+                detail, bands = rows[cluster]
+                detail_file.write(common + detail)
+                for band in bands:
+                    age_file.write(common + band)
+            gain, gain_mb = _dominant_change(ordered, "creation")
+            loss, loss_mb = _dominant_change(ordered, "destruction")
+            total = _aggregate(ordered.values())
+            sat, rep = channels[i]["SAT"], channels[i]["REP"]
+            summaries.append(dict(
+                sample=sample, chrom=chrom, Reference=reference, **_flow_fields(total),
+                Source_Assigned_Mb=total.source, Target_Assigned_Mb=total.target,
+                Source_SAT_Mb=pool.channel_mean(channels[i], "SAT"),
+                Source_REP_Mb=pool.channel_mean(channels[i], "REP"),
+                Target_SAT_Mb="" if sat is None else sat / 1e6,
+                Target_REP_Mb="" if rep is None else rep / 1e6,
+                qc_status="ok" if target else "zero_coverage",
+                dominant_creation_cluster=gain, dominant_creation_mb=gain_mb,
+                dominant_destruction_cluster=loss, dominant_destruction_mb=loss_mb,
+            ))
     changes = ("dominant_creation_cluster", "dominant_creation_mb", "dominant_destruction_cluster", "dominant_destruction_mb")
     assigned = ("Source_Assigned_Mb", "Target_Assigned_Mb", "Source_SAT_Mb", "Source_REP_Mb",
                 "Target_SAT_Mb", "Target_REP_Mb", "qc_status")
     _write_table(outdir / "turnover_by_sample.tsv", prefix + TURNOVER_FIELDS + changes + assigned, summaries)
-    _write_table(outdir / "turnover_by_cluster.tsv", prefix + ("cluster",) + TURNOVER_FIELDS, details)
-    _write_table(outdir / "turnover_by_cluster_age.tsv",
-                 prefix + ("cluster", "age_band", "Source_Mb", "Target_Mb", "Net_Change_Mb"), age_details)
     return summaries
 
 
@@ -409,24 +538,33 @@ def _neighbor_joining(distance, labels):
     if len(names) == 1:
         return names[0] + ";"
     matrix = distance.copy()
+    work = np.empty(matrix.size)
+    lower = np.tri(len(names), dtype=bool)
     while len(names) > 2:
         n = len(names)
         totals = matrix.sum(axis=1)
-        criterion = (n - 2) * matrix - totals[:, None] - totals[None, :]
-        i, j = np.triu_indices(n, 1)
-        # At three taxa every Q entry is the same negative sum of distances.
-        # Use the first pair rather than letting roundoff change the Newick root.
-        best = 0 if n == 3 else int(np.argmin(criterion[i, j]))
-        a, b = int(i[best]), int(j[best])
+        criterion = np.multiply(n - 2, matrix, out=work[:n * n].reshape(n, n))
+        criterion -= totals[:, None]
+        criterion -= totals
+        # Keep row-major tie order without rebuilding triangle indices at each step.
+        np.copyto(criterion, np.inf, where=lower[:n, :n])
+        a, b = (0, 1) if n == 3 else divmod(int(criterion.argmin()), n)
         span = matrix[a, b]
         first = (span + (totals[a] - totals[b]) / (n - 2)) / 2
         name = f"({names[a]}:{first:.10g},{names[b]}:{span - first:.10g})"
         keep = [k for k in range(n) if k not in (a, b)]
         distances = (matrix[a, keep] + matrix[b, keep] - span) / 2
-        matrix = np.block([
-            [matrix[np.ix_(keep, keep)], distances[:, None]],
-            [distances[None, :], np.zeros((1, 1))],
-        ])
+        # Drop the joined rows/columns in order and reuse the last slot.
+        reduced = np.empty((n - 1, n - 1))
+        # Copy contiguous blocks instead of gathering every retained entry individually.
+        for old, new in ((slice(0, a), slice(0, a)), (slice(a + 1, b), slice(a, b - 1)),
+                         (slice(b + 1, n), slice(b - 1, n - 2))):
+            reduced[new, :a] = matrix[old, :a]
+            reduced[new, a:b - 1] = matrix[old, a + 1:b]
+            reduced[new, b - 1:-1] = matrix[old, b + 1:]
+        reduced[:-1, -1] = reduced[-1, :-1] = distances
+        reduced[-1, -1] = 0.
+        matrix = reduced
         names = [names[k] for k in keep] + [name]
     return f"({names[0]}:{matrix[0, 1] / 2:.10g},{names[1]}:{matrix[0, 1] / 2:.10g});"
 
@@ -540,6 +678,55 @@ def _gene_results(gene_dist, cores, labels, matrices, outdir, covered, homologou
                                                "centatom_distance", "gene_distance"), pairs)
 
 
+def _pairwise(cores, states, labels, groups, matrices, path):
+    """Stream all pairs. Only shared clusters require a transport solution."""
+    # A single bit intersection rules out shared clusters before building any flows.
+    cluster_ids = {}
+    masks = [sum(1 << cluster_ids.setdefault(c, len(cluster_ids)) for c in st) for st in states]
+    source_only = [{c: _unmatched(st[c], source=True) for c in sorted(st)} for st in states]
+    target_only = [{c: Flow(0., f.source, 0., f.source, 0., f.destruction_div_mass, 0., f.value, f.dual, 0.)
+                    for c, f in row.items()} for row in source_only]
+    mass = [sum((f.source for f in row.values()), 0.) for row in source_only]
+    absolute, unit, costs = (matrices[m] for m in METHODS)
+    max_residual = max_gap = 0.
+    pairs = 0
+    # Every empty partner gives the same numeric columns, including the blank unit distance.
+    empty = next((i for i, state in enumerate(states) if not state), None)
+    if empty is not None:
+        empty_cost = [UNMATCHED_PENALTY * m for m in mass]
+        empty_tail = [f"{absolute[i, empty]}\t\t{cost}\t0.0\t0.0\n" for i, cost in enumerate(empty_cost)]
+    names = [_tsv_line(key)[:-1] for key in cores]
+    ids = [_tsv_line((label,))[:-1] for label in labels]
+    with open_text(path, "wt") as handle:
+        handle.write(_tsv_line(("sample_a", "chrom_a", "sample_b", "chrom_b", "core_a", "core_b", *METHODS,
+                                "Mass_Residual_Mb", "Duality_Gap")))
+        for group in groups.values():
+            pairs += len(group) * (len(group) - 1) // 2
+            for i, j in combinations(group, 2):
+                left, right = states[i], states[j]
+                prefix = f"{names[i]}\t{names[j]}\t{ids[i]}\t{ids[j]}\t"
+                if not left or not right:
+                    k = i if left else j
+                    costs[i, j] = costs[j, i] = empty_cost[k]
+                    handle.write(prefix + empty_tail[k])
+                    continue
+                if not (masks[i] & masks[j]):
+                    value = UNMATCHED_PENALTY * (mass[i] + mass[j])
+                    residual = gap = 0.
+                else:
+                    flows = source_only[i].copy()
+                    flows.update(target_only[j])
+                    for c in left.keys() & right.keys():
+                        flows[c] = exact_partial_flow(left[c], right[c])
+                    total = _aggregate([flows[c] for c in sorted(flows)])
+                    value, residual, gap = total.value, total.residual, total.gap
+                    max_residual = max(max_residual, residual)
+                    max_gap = max(max_gap, gap)
+                costs[i, j] = costs[j, i] = value
+                handle.write(f"{prefix}{absolute[i, j]}\t{unit[i, j]}\t{value}\t{residual}\t{gap}\n")
+    return pairs, max_residual, max_gap
+
+
 def compare_atoms(atomize_dir, outdir, *, reference_samples=None, gene_dist=None, div_bins=20, homologous_only=False):
     """Compare all supplied cores and compare with labeled gene matrices by chromosome."""
     if div_bins < 1:
@@ -560,14 +747,15 @@ def compare_atoms(atomize_dir, outdir, *, reference_samples=None, gene_dist=None
     if gene_dist is None:
         for name in ("mantel_vs_gene.tsv", "mantel_pairs.tsv"):
             (outdir / name).unlink(missing_ok=True)
-    states = [_compress(rows) for rows in atom_rows]
+    cells = [_cell_sums(rows) for rows in atom_rows]
+    states = [{c: _centroids(sums) for c, (_, sums) in row.items()} for row in cells]
     edges = _weighted_edges(atom_rows, div_bins)
     hist = _histograms(atom_rows, edges)
     totals = hist.sum(axis=1, keepdims=True)
     unit = np.divide(hist, totals, out=np.zeros_like(hist), where=totals > 0)
     matrices = {
-        METHODS[0]: squareform(pdist(hist, metric="cityblock")),
-        METHODS[1]: squareform(pdist(unit, metric="cityblock")),
+        METHODS[0]: _hist_distances(hist),
+        METHODS[1]: _hist_distances(unit),
         METHODS[2]: np.full((len(cores), len(cores)), np.nan),
     }
     np.fill_diagonal(matrices[METHODS[2]], 0.)
@@ -578,24 +766,8 @@ def compare_atoms(atomize_dir, outdir, *, reference_samples=None, gene_dist=None
     for i, chrom in enumerate(chromosomes):
         groups.setdefault(chrom if homologous_only else None, []).append(i)
 
-    pairs = []
-    max_residual = 0.0
-    max_gap = 0.0
-    for i, j in (pair for group in groups.values() for pair in combinations(group, 2)):
-        flow = _aggregate(list(within_cluster_flow(states[i], states[j]).values()))
-        matrices[METHODS[2]][i, j] = matrices[METHODS[2]][j, i] = flow.value
-        max_residual = max(max_residual, flow.residual)
-        max_gap = max(max_gap, flow.gap)
-        pairs.append(dict(
-            sample_a=samples[i], chrom_a=chromosomes[i], sample_b=samples[j], chrom_b=chromosomes[j],
-            core_a=labels[i], core_b=labels[j],
-            **{method: matrix[i, j] if np.isfinite(matrix[i, j]) else "" for method, matrix in matrices.items()},
-            Mass_Residual_Mb=flow.residual, Duality_Gap=flow.gap,
-        ))
-    _write_table(outdir / "pairwise_distances.tsv", (
-        "sample_a", "chrom_a", "sample_b", "chrom_b", "core_a", "core_b", *METHODS,
-        "Mass_Residual_Mb", "Duality_Gap",
-    ), pairs)
+    pairs, max_residual, max_gap = _pairwise(
+        cores, states, labels, groups, matrices, outdir / "pairwise_distances.tsv")
     np.savez_compressed(
         outdir / "distance_matrices.npz", core_ids=labels, core_samples=samples,
         core_chromosomes=chromosomes, zero_coverage=~covered, div_hist_edges=edges, **matrices,
@@ -620,11 +792,11 @@ def compare_atoms(atomize_dir, outdir, *, reference_samples=None, gene_dist=None
         (trees / f"{method}.nwk").write_text("".join(upgma), encoding="utf-8")
         (trees / f"{method}.nj.nwk").write_text("".join(nj), encoding="utf-8")
     _write_table(outdir / "ordination.tsv", ("core_id", "sample", "chrom", "method", "pcoa1", "pcoa2"), ordination)
-    summary = _turnover(cores, atom_rows, states, channels, outdir, reference_samples, homologous_only)
+    summary = _turnover(cores, atom_rows, states, channels, outdir, reference_samples, homologous_only, cells=cells)
     if gene_dist is not None:
         _gene_results(gene_dist, cores, labels, matrices, outdir, covered, homologous_only)
     return {
-        "cores": len(cores), "pairs": len(pairs),
+        "cores": len(cores), "pairs": pairs,
         "max_mass_residual_mb": max(max_residual, *(r["Mass_Residual_Mb"] for r in summary)),
         "max_duality_gap": max(max_gap, *(r["Duality_Gap"] for r in summary)),
         "flow_div_scale": DIV_SCALE, "flow_unmatched_penalty": UNMATCHED_PENALTY,

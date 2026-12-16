@@ -10,7 +10,10 @@ import subprocess
 import sys
 from collections import Counter, deque
 from dataclasses import dataclass, replace
+from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
+from typing import NamedTuple
 
 
 def open_text(path, mode="rt"):
@@ -20,45 +23,161 @@ def open_text(path, mode="rt"):
     return path.open(mode.replace("t", ""), encoding="utf-8", newline="")
 
 
-def _fasta_records(path, *, selected=None, lengths_only=False):
-    name = None
-    sequence = bytearray()
-    length = 0
+_FASTA_CHUNK = 16 * 1024 * 1024
+_UPPER_TABLE = bytes(range(256)).upper()
+_FASTA_SPACE = b" \t\r\n\v\f"
+
+
+class _FastaEntry(NamedTuple):
+    name: str
+    length: int
+    offset: int
+    end: int
+    line_bases: int = 0
+    line_bytes: int = 0
+
+
+def _fasta_blocks(handle):
+    """Yield (byte offset, is_header, bytes) without iterating over sequence lines."""
+    at_bol = True
+    while data := handle.read(_FASTA_CHUNK):
+        base = handle.tell() - len(data)
+        start = 0
+        marker = data.find(b">")
+        while marker >= 0:
+            line = data.rfind(b"\n", 0, marker) + 1
+            # The original parser strips leading whitespace from each line.
+            if (line or at_bol) and (line == marker or data[line:marker].isspace()):
+                if start < marker:
+                    yield base + start, False, data[start:marker]
+                newline = data.find(b"\n", marker)
+                if newline < 0:
+                    # Only a header, never a long unwrapped sequence, needs a line read.
+                    yield base + marker, True, data[marker:] + handle.readline()
+                    start = len(data)
+                    break
+                start = newline + 1
+                yield base + marker, True, data[marker:start]
+            marker = data.find(b">", max(start, marker + 1))
+        if start < len(data):
+            yield base + start, False, data[start:]
+            tail = data.rfind(b"\n") + 1
+            at_bol = (tail or at_bol) and (tail == len(data) or data[tail:].isspace())
+        else:
+            at_bol = True
+
+
+def _scan_fasta(path, handle, *, selected=None, lengths_only=False):
+    """Scan a plain or gzip stream, validating even skipped records."""
     names = set()
-    with Path(path).open("rb") if Path(path).suffix != ".gz" else gzip.open(path, "rb") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            if line.startswith(b">"):
-                if name is not None:
-                    if not length:
-                        raise ValueError(f"{path}: empty FASTA record {name}")
-                    if selected is None or name in selected:
-                        value = length if lengths_only else bytes(sequence)
-                        sequence.clear()
-                        yield name, value
-                header = line[1:].split()
-                if not header:
-                    raise ValueError(f"{path}: empty FASTA identifier")
-                name = header[0].decode("utf-8")
-                if name in names:
-                    raise ValueError(f"{path}: duplicate FASTA record {name}")
-                names.add(name)
-                length = 0
-            elif name is None:
+    name = None
+    length = 0
+    for pos, header, data in _fasta_blocks(handle):
+        if header:
+            if name is not None:
+                if not length:
+                    raise ValueError(f"{path}: empty FASTA record {name}")
+                if keep:
+                    yield _FastaEntry(name, length, offset, pos), None if lengths_only else sequence.getvalue()
+            fields = data[1:].split(None, 1)
+            if not fields:
+                raise ValueError(f"{path}: empty FASTA identifier")
+            name = fields[0].decode("utf-8")
+            if name in names:
+                raise ValueError(f"{path}: duplicate FASTA record {name}")
+            names.add(name)
+            offset, length = pos + len(data), 0
+            keep = selected is None or name in selected
+            sequence = BytesIO() if keep and not lengths_only else None
+        elif name is None:
+            if data.strip():
                 raise ValueError(f"{path}: sequence before the first FASTA header")
-            else:
-                line = b"".join(line.split())
-                length += len(line)
-                if not lengths_only and (selected is None or name in selected):
-                    sequence.extend(line.upper())
+        elif sequence is None:
+            length += len(data.translate(None, _FASTA_SPACE))
+        else:
+            length += sequence.write(data.translate(_UPPER_TABLE, _FASTA_SPACE))
     if name is None or not length:
         raise ValueError(f"{path}: missing or empty FASTA record")
-    if selected is None or name in selected:
-        value = length if lengths_only else bytes(sequence)
-        sequence.clear()
-        yield name, value
+    if keep:
+        yield _FastaEntry(name, length, offset, handle.tell()), None if lengths_only else sequence.getvalue()
+
+
+def _read_fai(path, size, mtime_ns):
+    """Verify headers, wrapping and record boundaries without reading chromosome bodies."""
+    sidecar = Path(f"{path}.fai")
+    try:
+        stat = sidecar.stat()
+        if not stat.st_size or stat.st_mtime_ns < mtime_ns:
+            return None
+        index = {}
+        cursor = 0
+        with sidecar.open(encoding="utf-8") as fai, path.open("rb") as fasta:
+            for row in fai:
+                name, length, offset, bases, width = row.rstrip("\r\n").split("\t")
+                length, offset, bases, width = map(int, (length, offset, bases, width))
+                if (not name or name in index or not 0 < bases <= length or width - bases not in (0, 1, 2)
+                        or not cursor < offset < size or offset - cursor > 65536):
+                    return None
+                fasta.seek(cursor)
+                header = fasta.readline(offset - cursor)
+                if (not header.startswith(b">") or not header.endswith(b"\n") or fasta.tell() != offset
+                        or header.split(None, 1)[0] != b">" + name.encode("utf-8")):
+                    return None
+                # Reject a stale line width that counts an internal newline as a base.
+                first = fasta.read(min(bases, 4096))
+                if len(first.translate(None, _FASTA_SPACE)) != len(first):
+                    return None
+                sep = (b"", b"\n", b"\r\n")[width - bases]
+                if length > bases:
+                    if not sep or offset + width > size:
+                        return None
+                    fasta.seek(offset + bases)
+                    if fasta.read(len(sep)) != sep:
+                        return None
+                end = offset + length + ((length - 1) // bases) * len(sep)
+                if end > size:
+                    return None
+                fasta.seek(end - 1)
+                if fasta.read(1) in _FASTA_SPACE:
+                    return None
+                cursor = end
+                if end < size:
+                    if not sep or fasta.read(len(sep)) != sep:
+                        return None
+                    cursor += len(sep)
+                index[name] = _FastaEntry(name, length, offset, cursor, bases, width)
+        if index and cursor == size:
+            return index
+    except (OSError, ValueError):
+        # The index is optional. The FASTA scanner reports actual input errors.
+        return None
+
+
+@lru_cache(maxsize=32)
+def _cached_index(path, size, mtime_ns):
+    index = _read_fai(path, size, mtime_ns)
+    if index is not None:
+        return index
+    with path.open("rb") as handle:
+        return {e.name: e for e, _ in _scan_fasta(path, handle, lengths_only=True)}
+
+
+def _fasta_index(path):
+    path = Path(path).resolve()
+    stat = path.stat()
+    return _cached_index(path, stat.st_size, stat.st_mtime_ns)
+
+
+def _fasta_records(path, *, selected=None, lengths_only=False):
+    if lengths_only and Path(path).suffix != ".gz":
+        for name, entry in _fasta_index(path).items():
+            if selected is None or name in selected:
+                yield name, entry.length
+        return
+    with gzip.open(path, "rb") if Path(path).suffix == ".gz" else Path(path).open("rb") as handle:
+        for entry, sequence in _scan_fasta(path, handle, selected=selected, lengths_only=lengths_only):
+            yield entry.name, entry.length if lengths_only else sequence
+            del sequence
 
 
 def read_fasta(path):
@@ -206,6 +325,60 @@ class SequenceSource:
         return f"{self.sample}_{self.chrom}"
 
 
+def is_organelle_record(name):
+    """Recognize common organelle and EBV identifiers without matching nuclear prefixes."""
+    name = name.strip().lower()
+    return (name in {"chrm", "chrc", "mt", "pt", "chrpt", "chrmt", "pltd", "mito", "ebv", "chrebv"}
+            or any(token in name for token in ("mitochondr", "chloroplast", "plastid")))
+
+
+def filter_assembly_sources(sources, *, min_seq_bp=None, keep_organelles=False):
+    """Apply whole-assembly defaults independently per FASTA, preserving record order."""
+    if min_seq_bp is not None and min_seq_bp < 0:
+        raise ValueError("--min-seq-bp must be nonnegative")
+    stats = dict(skipped_short_records=0, skipped_short_bp=0, skipped_organelle_records=0, min_seq_bp_applied=0)
+    sources = list(sources)
+    if min_seq_bp == 0:
+        return sources, stats
+    longest, nuclear = {}, {}
+    for src in sources:
+        length = src.end0 - src.start0
+        longest[src.path] = max(longest.get(src.path, 0), length)
+        if not is_organelle_record(src.record):
+            nuclear[src.path] = max(nuclear.get(src.path, 0), length)
+    cutoffs = {}
+    for path, length in longest.items():
+        if min_seq_bp is not None:
+            cutoffs[path] = min_seq_bp
+        elif length >= 2_000_000:
+            cutoffs[path] = max(500_000, min(5_000_000, length // 100))
+        else:
+            cutoffs[path] = 0
+    stats["min_seq_bp_applied"] = max(cutoffs.values(), default=0)
+    if len(set(cutoffs.values())) > 1:
+        stats["min_seq_bp_by_fasta"] = {str(path): cutoff for path, cutoff in cutoffs.items()}
+
+    kept = []
+    for src in sources:
+        cutoff = cutoffs[src.path]
+        if min_seq_bp is None and cutoff > 500_000 and (
+            normalize_chrom_name(src.record) != src.record
+            or re.fullmatch(r"Chr(?:[1-9]\d*[A-Z]?|[XYZW])", src.record)
+        ):
+            cutoff = 500_000
+        exclude_org = min_seq_bp is not None or nuclear.get(src.path, 0) >= 2_000_000
+        if not keep_organelles and exclude_org and is_organelle_record(src.record):
+            stats["skipped_organelle_records"] += 1
+        elif src.end0 - src.start0 < cutoff:
+            stats["skipped_short_records"] += 1
+            stats["skipped_short_bp"] += src.end0 - src.start0
+        else:
+            kept.append(src)
+    if not kept:
+        raise ValueError(f"No FASTA records remain after filtering with --min-seq-bp {min_seq_bp}")
+    return kept, stats
+
+
 def _infer_record(source, names):
     return next((name for name in (source.name, source.chrom) if name in names),
                 next(iter(names)) if len(names) == 1 else "")
@@ -312,6 +485,32 @@ def portrait_keys(keys, limit=12):
     return selected
 
 
+def _indexed_source(source, index):
+    record = source.record or _infer_record(source, index)
+    if not record:
+        raise ValueError(f"{source.key}: FASTA record is ambiguous in {source.path}")
+    if record not in index:
+        raise ValueError(f"{source.key}: FASTA record {record!r} missing or ambiguous in {source.path}")
+    length = index[record].length
+    end = length if source.end0 is None else source.end0
+    if not source.start0 < end <= length:
+        raise ValueError(f"{source.key}: interval is outside {record} (length {length})")
+    return replace(source, record=record, end0=end)
+
+
+def _read_interval(handle, entry, start, end):
+    if entry.line_bases:
+        # Compute the address of the last included base, including for
+        # sequences ending at a line boundary with no trailing newline.
+        sep = entry.line_bytes - entry.line_bases
+        left = entry.offset + start + (start // entry.line_bases) * sep
+        right = entry.offset + end + ((end - 1) // entry.line_bases) * sep
+        handle.seek(left)
+        return handle.read(right - left).translate(_UPPER_TABLE, _FASTA_SPACE)
+    handle.seek(entry.offset)
+    return handle.read(entry.end - entry.offset).translate(_UPPER_TABLE, _FASTA_SPACE)[start:end]
+
+
 def load_sequences(sources, sequence_cache=None):
     """Yield sequence intervals in request order within each FASTA."""
     if sequence_cache is not None:
@@ -330,6 +529,13 @@ def load_sequences(sources, sequence_cache=None):
     for source in sources:
         groups.setdefault(source.path, []).append(source)
     for path, requests in groups.items():
+        if Path(path).suffix != ".gz":
+            index = _fasta_index(path)
+            with open(path, "rb") as handle:
+                for request in requests:
+                    src = _indexed_source(request, index)
+                    yield src, _read_interval(handle, index[src.record], src.start0, src.end0)
+            continue
         names = ({name for name, _ in _fasta_records(path, lengths_only=True)}
                  if any(not source.record for source in requests) else set())
         selected = [source.record or _infer_record(source, names) for source in requests]
@@ -345,6 +551,7 @@ def load_sequences(sources, sequence_cache=None):
                     break
                 name, sequence = entry
                 records[name] = sequence
+                del entry, sequence
             if record not in records:
                 raise ValueError(f"{source.key}: FASTA record {record!r} missing or ambiguous in {path}")
             sequence = records[record]
@@ -356,6 +563,7 @@ def load_sequences(sources, sequence_cache=None):
             if not remaining[record]:
                 del records[record]
             yield real_source, sequence[source.start0:end]
+            del sequence
 
 
 def _bundled_minimap2_candidates():

@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+from collections import Counter
 from pathlib import Path
 from time import perf_counter
 
@@ -26,6 +27,10 @@ def _sources(parser, fasta_flag="--fasta", bed=False):
 
 
 def _refine_options(parser):
+    parser.add_argument("--min-seq-bp", type=int,
+                        help="minimum FASTA record length in bp; for assemblies with a >=2 Mb record, "
+                             "auto keeps chromosomes >=500 kb and scaffolds >=1%% of the longest record "
+                             "(500 kb to 5 Mb). 0 keeps all records")
     parser.add_argument("--normalize-chroms", action="store_true",
                         help="normalize chromosome names such as chr01 and 1 to Chr1, preserving FASTA records")
     parser.add_argument("--window-bp", type=int, help="50 kb by default, 20 kb after native satellite localization")
@@ -150,6 +155,38 @@ def _input_sources(args):
     return fasta_sources(args.fasta, bed, normalize_chroms=normalize)
 
 
+def _assembly_inputs(args):
+    from .io_utils import filter_assembly_sources
+
+    if args.min_seq_bp is not None and args.min_seq_bp < 0:
+        raise ValueError("--min-seq-bp must be nonnegative")
+    explicit = args.manifest or args.regions_bed or args.coarse_bed
+    sources, stats = filter_assembly_sources(_input_sources(args), min_seq_bp=0 if explicit else args.min_seq_bp)
+    skipped = []
+    if stats["skipped_short_records"]:
+        cutoff = stats["min_seq_bp_applied"]
+        rule = f"< {cutoff / 1000:.7g} kb"
+        if args.min_seq_bp is None and cutoff > 500_000:
+            limits = sorted(set(stats.get("min_seq_bp_by_fasta", {}).values()) - {0}) or [cutoff]
+            kb = " / ".join(f"{bp / 1000:.7g}" for bp in limits)
+            rule = f"chromosomes < 500 kb, scaffolds < {kb} kb"
+        skipped.append(f'{stats["skipped_short_records"]} short records ({rule}; '
+                       f'{stats["skipped_short_bp"] / 1e6:.2f} Mb)')
+    if stats["skipped_organelle_records"]:
+        skipped.append(f'{stats["skipped_organelle_records"]} organelle records')
+    if skipped:
+        print(f"note: skipped {' and '.join(skipped)}; pass --min-seq-bp 0 to include all records", file=sys.stderr)
+    return sources, stats
+
+
+def _refine_qc(sources):
+    counts = Counter(s.qc_status for s in sources if s.qc_status)
+    if n := counts["low_confidence"]:
+        print(f"warning: {n}/{len(sources)} refined loci flagged low_confidence "
+              "(weak TE step contrast; centromere cores may be collapsed or unassembled)", file=sys.stderr)
+    return counts
+
+
 def _refine(args, sources, outdir, sequence_cache=None):
     from .io_utils import portrait_keys
     from .refine import refine_sources
@@ -248,7 +285,7 @@ def _validate_run_options(args):
         value = getattr(args, key)
         if value is not None and value < 1:
             raise ValueError(f"--{key.replace('_', '-')} must be positive")
-    for key in ("coarse_flank_bp", "fine_window_bp", "telomere_guard_bp"):
+    for key in ("coarse_flank_bp", "fine_window_bp", "telomere_guard_bp", "min_seq_bp"):
         value = getattr(args, key)
         if value is not None and value < 0:
             raise ValueError(f"--{key.replace('_', '-')} must be nonnegative")
@@ -269,7 +306,7 @@ def _run_pipeline(args):
     out = args.outdir
     manifest = out / "run_manifest.json"
     manifest.unlink(missing_ok=True)
-    sources = _input_sources(args)
+    sources, input_filter = _assembly_inputs(args)
     out.mkdir(parents=True, exist_ok=True)
 
     def stage(label, function, *values):
@@ -283,6 +320,7 @@ def _run_pipeline(args):
     sequence_cache = {} if refine_dir is not None else None
     if refine_dir is not None:
         sources = stage("refine", _refine, args, sources, refine_dir, sequence_cache)
+    qc_counts = _refine_qc(sources)
     build_sources = sources
     if args.library_records:
         keys = set(args.library_records.split(","))
@@ -311,6 +349,7 @@ def _run_pipeline(args):
         stage("plot", _plot, args, atomdir, out / "compare", out / "plot", refine_dir, sequence_cache)
     manifest.write_text(json.dumps({
         "version": __version__, "parameters": vars(args), "stage_seconds": times,
+        "input_filter": input_filter, "qc_counts": qc_counts,
         "total_seconds": perf_counter() - started,
         "n_cores": len(sources), "library_records": [src.key for src in build_sources if src.name in built],
         **({"qc_status": "no_signal"} if no_signal else {}),
@@ -334,7 +373,12 @@ def main(argv=None):
     try:
         with threadpool_limits(limits=1, user_api="blas"):
             if args.command == "refine":
-                _refine(args, _input_sources(args), args.outdir)
+                sources, input_filter = _assembly_inputs(args)
+                refined = _refine(args, sources, args.outdir)
+                (args.outdir / "run_manifest.json").write_text(json.dumps({
+                    "version": __version__, "parameters": vars(args), "n_cores": len(refined),
+                    "input_filter": input_filter, "qc_counts": _refine_qc(refined),
+                }, indent=2, default=str) + "\n", encoding="utf-8")
             elif args.command == "build-lib":
                 _build(args, _input_sources(args), args.outdir)
             elif args.command == "atomize":

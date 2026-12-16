@@ -403,3 +403,120 @@ def test_flat_qc_respects_monomer_period_range_and_never_discards_a_weak_step():
     assert refine_sequence(b"N" * 150_000, coarse_locator="native")["qc_status"] == "no_signal"
     weak = refine_sequence(array * 8, refine_mode="satellite")
     assert 0 < weak["step_contrast"] < .01 and weak["qc_status"] != "no_signal"
+
+
+@pytest.mark.parametrize("length,lo,hi,step,noise,expected", [
+    (2_000_000, 12, 20, .06, .10, "low_confidence"),
+    (2_000_000, 12, 22, .12, .30, "low_confidence"),
+    (2_000_000, 12, 20, .12, .30, "ok"),
+    (1_999_999, 12, 22, .06, .10, "low_confidence"),
+    (2_000_000, 12, 22, .60, .10, "ok"),
+    (2_000_000, 0, 10, .06, .10, "edge_truncated"),
+    (2_000_000, 0, 40, .00, .00, "no_signal"),
+])
+def test_te_qc_uses_step_snr_and_span_without_moving_boundaries(monkeypatch, length, lo, hi, step, noise, expected):
+    from centatom import refine
+
+    # Alternate residual signs within each segment to give exactly the requested noise SD.
+    signal = np.tile([noise, -noise], 20)
+    signal[lo:hi] += step
+    monkeypatch.setattr(refine, "_contrast", lambda features: signal)
+    monkeypatch.setattr(refine, "_fit_interval", lambda *args: (lo, hi))
+    result = refine._refine_candidate(b"N" * length, refine_mode="te", fine_window_bp=0)
+    assert result["qc_status"] == expected
+    assert (result["start0"], result["end0"]) == (lo * 50_000, hi * 50_000)
+    if noise:
+        assert result["snr"] == pytest.approx(step / noise)
+
+
+def test_chromosome_scale_satellite_avoids_te_qc():
+    rng = np.random.default_rng(131)
+    flank = rng.choice(np.frombuffer(b"ACGT", dtype=np.uint8), 800_000).tobytes()
+    result = refine_sequence(flank + flank[:178] * 4000 + flank, refine_mode="satellite")
+    assert result["selected_mode"] == "satellite"
+    assert result["qc_status"] == "ok"
+
+
+@pytest.mark.parametrize("length,width,expected", [
+    (499_999, 50_000, "ok"),
+    (500_000, 50_000, "low_confidence"),
+    (525_692, 50_000, "low_confidence"),
+    (520_000, 20_000, "low_confidence"),
+    (520_000, 10_000, "ok"),
+])
+def test_weak_scaffold_te_qc_requires_both_size_and_grid(monkeypatch, length, width, expected):
+    from centatom import refine
+
+    def weak_step(features):
+        signal = np.resize([.1, -.1], len(features))
+        signal[4:6] += .04
+        return signal
+
+    monkeypatch.setattr(refine, "_contrast", weak_step)
+    monkeypatch.setattr(refine, "_fit_interval", lambda *args: (4, 6))
+    call = refine._refine_candidate(b"N" * length, window_bp=width, refine_mode="te", fine_window_bp=0)
+    assert call["qc_status"] == expected
+    assert call["snr"] < .75 and call["step_contrast"] < .10
+
+
+@pytest.mark.parametrize("record_bp,limit", [(750_000_000, 3), (90_000_000, 8), (2_500_000_000, 1)])
+def test_refinement_inflight_limit_and_completion_order(tmp_path, monkeypatch, record_bp, limit):
+    import threading
+
+    from centatom import refine
+    from centatom.io_utils import SequenceSource
+
+    sources = [SequenceSource("S", str(i), tmp_path / "w.fa", str(i), 0, record_bp) for i in range(10)]
+    barrier = threading.Barrier(limit)
+    first_completed = threading.Event()
+    pending = set()
+    peak = 0
+    ticks = []
+
+    def records(items):
+        nonlocal peak
+        for i, item in enumerate(items):
+            pending.add(i)
+            peak = max(peak, len(pending))
+            yield item, bytes([i]) * 20
+
+    def analyze(seq, **kwargs):
+        i = seq[0]
+        if i < limit:
+            barrier.wait(timeout=5)
+        if i == 0 and limit > 1:
+            assert first_completed.wait(5)
+        return {"start0": 5, "end0": 15, "index": i}
+
+    def advance(done, total):
+        ticks.append((done, total))
+        first_completed.set()
+        pending.pop()
+
+    monkeypatch.setattr(refine, "load_sequences", records)
+    monkeypatch.setattr(refine, "refine_sequence", analyze)
+    cache = {}
+    result = list(refine._refined_records(sources, 8, {}, {}, cache, set(), advance))
+    assert peak == limit
+    assert [s for s, _ in result] == sources
+    assert [r["index"] for _, r in result] == list(range(10))
+    assert ticks == [(i, 10) for i in range(1, 11)]
+    assert cache == {("S", str(i)): (5, bytes([i]) * 10) for i in range(10)}
+
+
+def test_refine_sources_progress_keeps_serial_output_order(tmp_path):
+    from centatom.io_utils import fasta_sources, read_tsv, write_fasta
+    from centatom.refine import refine_sources
+
+    path = tmp_path / "chromosomes.fa"
+    write_fasta([(c, b"ACGT" * 10000) for c in ("Chr2", "Chr10", "Chr1")], path)
+    sources = fasta_sources([path])[::-1]
+    progress = []
+    reference = refine_sources(sources, tmp_path / "serial", threads=1)
+    parallel = refine_sources(sources, tmp_path / "parallel", threads=14,
+                              progress_callback=lambda i, n: progress.append((i, n)))
+    assert parallel == reference
+    assert progress == [(1, 3), (2, 3), (3, 3)]
+    assert [r["chrom"] for r in read_tsv(tmp_path / "parallel/refine_summary.tsv")] == [s.chrom for s in sources]
+    assert (tmp_path / "serial/refined_centromeres.bed").read_bytes() == (
+        tmp_path / "parallel/refined_centromeres.bed").read_bytes()
