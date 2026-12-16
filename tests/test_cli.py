@@ -6,6 +6,7 @@ from centatom.io_utils import SequenceSource
 
 def test_run_passes_comparison_directory_to_plot(tmp_path, monkeypatch):
     source = SequenceSource("sample", "chr1", tmp_path / "source.fa", "chr1", 10, 2000)
+    source.path.write_text(">chr1\n" + "ACGT" * 500 + "\n")
     args = cli._parser().parse_args(
         ["run", "--fasta", str(source.path), "--no-refine", "--outdir", str(tmp_path)]
     )
@@ -91,7 +92,7 @@ def test_threads_accepts_high_core_counts_and_rejects_nonpositive(capsys):
     import pytest
     from centatom import __version__
 
-    assert __version__ == "1.2.1"
+    assert __version__ == "1.2.2"
     parser = cli._parser()
     args = parser.parse_args(["refine", "--fasta", "chr.fa", "--threads", "32", "--outdir", "out"])
     assert args.threads == 32
@@ -202,7 +203,7 @@ def test_chromosome_normalization_preserves_records_and_rejects_collisions(tmp_p
     manifest.write_text("sample\tchrom\tfasta_path\nA\tchr01\tA.fa\nA\t2b\tA.fa\n")
     for flag, path in (("--manifest", manifest), ("--fasta", fasta)):
         for command in ("run", "refine"):
-            args = [command, flag, str(path), "--outdir", "out"]
+            args = [command, flag, str(path), "--outdir", str(tmp_path / "out")]
             assert cli._input_sources(cli._parser().parse_args(args))[0].chrom == "chr01"
             sources = cli._input_sources(cli._parser().parse_args([*args, "--normalize-chroms"]))
             assert [(s.chrom, s.record, seq) for s, seq in load_sequences(sources)] == [
@@ -250,11 +251,11 @@ def test_adaptive_cutoff_protects_microchromosomes_and_reports_effective_length(
 
     medicago = records("MTRU", {"chr1": 56_582_383, "chr9": 600_000, "ChrX": 500_000,
                                 "scaffold0001": 525_692, "contig": 565_823, "Chr2": 499_999})
-    wheat = records("AGD", {"1A": 800_000_000, "Chr2B": 600_000, "3d": 500_000, "ChrZ": 510_000,
+    wheat = records("hexaploid_wheat", {"1A": 800_000_000, "Chr2B": 600_000, "3d": 500_000, "ChrZ": 510_000,
                             "chrUn": 4_999_999, "tig12": 1_000_000, "scaffold_X": 5_000_000})
     kept, stats = filter_assembly_sources(medicago + wheat)
     assert [s.record for s in kept] == ["chr1", "chr9", "ChrX", "contig", "1A", "Chr2B", "3d", "ChrZ", "scaffold_X"]
-    assert stats["min_seq_bp_by_fasta"] == {str(tmp_path / "MTRU"): 565_823, str(tmp_path / "AGD"): 5_000_000}
+    assert stats["min_seq_bp_by_fasta"] == {str(tmp_path / "MTRU"): 565_823, str(tmp_path / "hexaploid_wheat"): 5_000_000}
     assert filter_assembly_sources(wheat, min_seq_bp=500_000)[0] == wheat
     assert filter_assembly_sources(wheat, min_seq_bp=0)[1]["min_seq_bp_applied"] == 0
     assert filter_assembly_sources(wheat, min_seq_bp=700_000)[0] == wheat[:1] + wheat[4:]
@@ -308,3 +309,54 @@ def test_refine_records_skips_and_low_confidence_in_manifest(tmp_path, monkeypat
     info = json.loads((tmp_path / "run_manifest.json").read_text())
     assert info["qc_counts"] == {"low_confidence": 1, "ok": 1}
     assert info["input_filter"]["skipped_short_bp"] == 10_000
+
+
+def test_run_reuses_completed_stages_by_inputs_and_settings(tmp_path, monkeypatch):
+    from pathlib import Path
+    from centatom import io_utils as io
+
+    panel = Path(__file__).resolve().parents[1] / "examples" / "quickstart"
+    fasta = tmp_path / "sample.fa"
+    record, seq = next(io.read_fasta(panel / "data" / "accA_Chr1.fa.gz"))
+    seq = seq[260_000:300_000]  # A short, repeat-rich core for repeated real mappings.
+    io.write_fasta([(record, seq)], fasta)
+    out = tmp_path / "result"
+    known = tmp_path / "annotation.fa"
+    known.write_bytes((panel / "known_repeats.fa").read_bytes())
+    base = ["run", "--fasta", str(fasta), "--outdir", str(out), "--annotate-lib", str(known),
+            "--no-refine"]
+    calls = []
+    for method in ("_build", "_atomize"):
+        def counted(*args, original=getattr(cli, method)):
+            calls.append(original.__name__)
+            return original(*args)
+        monkeypatch.setattr(cli, method, counted)
+    monkeypatch.setattr(cli, "_compare", lambda *a: calls.append("compare"))
+    monkeypatch.setattr(cli, "_plot", lambda *a: calls.append("plot"))
+
+    def check(build, atoms, *options):
+        calls.clear()
+        assert cli.main(base + list(options)) == 0
+        manifest = json.loads((out / "run_manifest.json").read_text())
+        assert manifest["cache_reuse"] == dict(build_lib=build, atomize=atoms)
+        assert ("_build" in calls) != build and ("_atomize" in calls) != atoms
+        assert calls[-2:] == ["compare", "plot"]
+
+    check(False, False)
+    (out / "plot").mkdir()
+    stale = out / "plot/fig6c_signal_track_overview.png"
+    stale.touch()
+    check(True, True, "--truth-bed", str(panel / "truth_centromeres.bed"))
+    assert not stale.exists()
+    check(True, False, "--sensitivity", "sensitive")
+    check(True, False, "--min-atom-bp", "200")
+    atom, = (out / "atomize/atoms").glob("*.atoms.tsv.gz")
+    atom.unlink()
+    check(True, False, "--min-atom-bp", "200")
+    (out / "build-lib/centatom_lib_meta.tsv").unlink()
+    check(False, False)
+    known.write_bytes(known.read_bytes() + b"\n")
+    check(False, False)
+    check(False, False, "--chunk-bp", "4000")
+    io.write_fasta([(record, seq + b"ACTG")], fasta)
+    check(False, False, "--chunk-bp", "4000")

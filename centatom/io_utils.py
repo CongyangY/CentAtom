@@ -8,12 +8,15 @@ import re
 import shutil
 import subprocess
 import sys
+from bisect import bisect_left, bisect_right
 from collections import Counter, deque
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from typing import NamedTuple
+
+from ._cache import cache_dirs, cache_name, file_stamp, read_json, write_json
 
 
 def open_text(path, mode="rt"):
@@ -35,6 +38,8 @@ class _FastaEntry(NamedTuple):
     end: int
     line_bases: int = 0
     line_bytes: int = 0
+    stride: int = 0
+    checkpoints: tuple = ()
 
 
 def _fasta_blocks(handle):
@@ -67,7 +72,7 @@ def _fasta_blocks(handle):
             at_bol = True
 
 
-def _scan_fasta(path, handle, *, selected=None, lengths_only=False):
+def _scan_fasta(path, handle, *, selected=None, lengths_only=False, stride=0):
     """Scan a plain or gzip stream, validating even skipped records."""
     names = set()
     name = None
@@ -78,7 +83,8 @@ def _scan_fasta(path, handle, *, selected=None, lengths_only=False):
                 if not length:
                     raise ValueError(f"{path}: empty FASTA record {name}")
                 if keep:
-                    yield _FastaEntry(name, length, offset, pos), None if lengths_only else sequence.getvalue()
+                    yield (_FastaEntry(name, length, offset, pos, stride=stride, checkpoints=tuple(points)),
+                           None if lengths_only else sequence.getvalue())
             fields = data[1:].split(None, 1)
             if not fields:
                 raise ValueError(f"{path}: empty FASTA identifier")
@@ -87,11 +93,22 @@ def _scan_fasta(path, handle, *, selected=None, lengths_only=False):
                 raise ValueError(f"{path}: duplicate FASTA record {name}")
             names.add(name)
             offset, length = pos + len(data), 0
+            points = []
             keep = selected is None or name in selected
             sequence = BytesIO() if keep and not lengths_only else None
         elif name is None:
             if data.strip():
                 raise ValueError(f"{path}: sequence before the first FASTA header")
+        elif stride:
+            # Count bases at fixed byte offsets even for irregular wrapping.
+            # Chunk boundaries need not coincide with a header or a checkpoint.
+            i = 0
+            while i < len(data):
+                stop = min(len(data), offset + (len(points) + 1) * stride - pos)
+                length += len(data[i:stop].translate(None, _FASTA_SPACE))
+                if pos + stop == offset + (len(points) + 1) * stride:
+                    points.append(length)
+                i = stop
         elif sequence is None:
             length += len(data.translate(None, _FASTA_SPACE))
         else:
@@ -99,7 +116,8 @@ def _scan_fasta(path, handle, *, selected=None, lengths_only=False):
     if name is None or not length:
         raise ValueError(f"{path}: missing or empty FASTA record")
     if keep:
-        yield _FastaEntry(name, length, offset, handle.tell()), None if lengths_only else sequence.getvalue()
+        yield (_FastaEntry(name, length, offset, handle.tell(), stride=stride, checkpoints=tuple(points)),
+               None if lengths_only else sequence.getvalue())
 
 
 def _read_fai(path, size, mtime_ns):
@@ -155,22 +173,47 @@ def _read_fai(path, size, mtime_ns):
 
 @lru_cache(maxsize=32)
 def _cached_index(path, size, mtime_ns):
-    index = _read_fai(path, size, mtime_ns)
-    if index is not None:
-        return index
-    with path.open("rb") as handle:
-        return {e.name: e for e, _ in _scan_fasta(path, handle, lengths_only=True)}
+    # The same in-memory index serves all output directories.
+    return {}
 
 
-def _fasta_index(path):
-    path = Path(path).resolve()
-    stat = path.stat()
-    return _cached_index(path, stat.st_size, stat.st_mtime_ns)
+def _fasta_index(path, cache_dir=None, shared_cache_dir=None):
+    stamp = name, size, mtime_ns = file_stamp(path)
+    path = Path(name)
+    index = _cached_index(path, size, mtime_ns)
+    paths = [d / cache_name("index", stamp, "json") for d in cache_dirs(cache_dir, shared_cache_dir)]
+    missing = []
+    for target in paths:
+        if index:
+            if not target.is_file():
+                missing.append(target)
+            continue
+        try:
+            entries = [_FastaEntry(*row) for row in read_json(target)]
+            if not entries or any(not isinstance(e.name, str) or not 0 < e.length for e in entries):
+                raise ValueError("Invalid FASTA index")
+            index.update({e.name: e for e in entries})
+        except (TypeError, ValueError, KeyError):
+            missing.append(target)
+    if not index:
+        compressed = path.suffix == ".gz"
+        sidecar = None if compressed else _read_fai(path, size, mtime_ns)
+        if sidecar:
+            index.update(sidecar)
+        else:
+            # Keep the disk index small and bound partial-read overhang to
+            # less than one MiB per side, including nonuniform FASTAs.
+            stride = 0 if compressed else min(1 << 20, max(4096, size // 16384))
+            with gzip.open(path, "rb") if compressed else path.open("rb") as handle:
+                index.update({e.name: e for e, _ in _scan_fasta(path, handle, lengths_only=True, stride=stride)})
+    for target in missing:
+        write_json(target, list(index.values()))
+    return index
 
 
-def _fasta_records(path, *, selected=None, lengths_only=False):
-    if lengths_only and Path(path).suffix != ".gz":
-        for name, entry in _fasta_index(path).items():
+def _fasta_records(path, *, selected=None, lengths_only=False, cache_dir=None, shared_cache_dir=None):
+    if lengths_only:
+        for name, entry in _fasta_index(path, cache_dir, shared_cache_dir).items():
             if selected is None or name in selected:
                 yield name, entry.length
         return
@@ -434,7 +477,7 @@ def manifest_sources(path, *, normalize_chroms=False):
     ], normalize_chroms=normalize_chroms)
 
 
-def fasta_sources(paths, regions_bed=None, *, normalize_chroms=False):
+def fasta_sources(paths, regions_bed=None, *, normalize_chroms=False, cache_dir=None, shared_cache_dir=None):
     regions = {}
     if regions_bed:
         for record, start, end, label in read_bed(regions_bed):
@@ -445,7 +488,8 @@ def fasta_sources(paths, regions_bed=None, *, normalize_chroms=False):
         sample = path.stem
         if path.suffix == ".gz":
             sample = Path(sample).stem
-        for record, length in _fasta_records(path, lengths_only=True):
+        for record, length in _fasta_records(path, lengths_only=True, cache_dir=cache_dir,
+                                             shared_cache_dir=shared_cache_dir):
             seen_records.add(record)
             intervals = regions.get(record, []) if regions_bed else [(0, length, "")]
             for start, end, label in intervals:
@@ -507,8 +551,13 @@ def _read_interval(handle, entry, start, end):
         right = entry.offset + end + ((end - 1) // entry.line_bases) * sep
         handle.seek(left)
         return handle.read(right - left).translate(_UPPER_TABLE, _FASTA_SPACE)
-    handle.seek(entry.offset)
-    return handle.read(entry.end - entry.offset).translate(_UPPER_TABLE, _FASTA_SPACE)[start:end]
+    first = bisect_right(entry.checkpoints, start)
+    last = bisect_left(entry.checkpoints, end) + 1
+    base = entry.checkpoints[first - 1] if first else 0
+    left = entry.offset + first * entry.stride
+    right = min(entry.end, entry.offset + last * entry.stride) if entry.stride else entry.end
+    handle.seek(left)
+    return handle.read(right - left).translate(_UPPER_TABLE, _FASTA_SPACE)[start - base:end - base]
 
 
 def load_sequences(sources, sequence_cache=None):

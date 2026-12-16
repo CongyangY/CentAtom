@@ -152,7 +152,8 @@ def _input_sources(args):
         if bed:
             raise ValueError("--regions-bed requires --fasta; use start0/end0 in a manifest")
         return manifest_sources(args.manifest, normalize_chroms=normalize)
-    return fasta_sources(args.fasta, bed, normalize_chroms=normalize)
+    cache = args.outdir / ".centatom_cache" if args.command in ("refine", "run") else None
+    return fasta_sources(args.fasta, bed, normalize_chroms=normalize, cache_dir=cache)
 
 
 def _assembly_inputs(args):
@@ -205,7 +206,8 @@ def _refine(args, sources, outdir, sequence_cache=None):
                           coarse_locator=args.coarse_locator, coarse_trigger_bp=args.coarse_trigger_bp,
                           coarse_bed=args.coarse_bed, coarse_flank_bp=args.coarse_flank_bp,
                           top_candidates=args.top_candidates, min_period=args.min_period, max_period=args.max_period,
-                          sequence_cache=sequence_cache, portrait_loci=portraits)
+                          sequence_cache=sequence_cache, portrait_loci=portraits,
+                          cache_dir=args.outdir / ".centatom_cache")
 
 
 def _build(args, sources, outdir, sequence_cache=None):
@@ -298,6 +300,7 @@ def _validate_run_options(args):
 
 
 def _run_pipeline(args):
+    from ._pipeline import DownstreamReuse, clear_generated
     from .io_utils import write_tsv
 
     started = perf_counter()
@@ -334,7 +337,17 @@ def _run_pipeline(args):
              start0=src.start0, end0=src.end0, qc_status=src.qc_status) for src in sources
     ))
     lib = out / "build-lib"
-    stats = stage("build-lib", _build, args, build_sources, lib, sequence_cache)
+    reuse = DownstreamReuse(out, sources, args.sensitivity, annotate_lib=args.annotate_lib,
+                            annotation_table=args.annotation_table, build_sources=build_sources,
+                            chunk_bp=args.chunk_bp, min_period=args.min_period, max_period=args.max_period,
+                            min_atom_bp=args.min_atom_bp, minimap2=args.minimap2)
+    clear_generated(out, "compare", "plot")
+    if reuse.reused["build_lib"]:
+        stats = reuse.stats
+        times["build-lib"] = 0.0
+        print("build-lib\treused", flush=True)
+    else:
+        stats = stage("build-lib", _build, args, build_sources, lib, sequence_cache)
     built = set(stats["build_cores"])
     no_signal = stats.get("qc_status") == "no_signal"
     if not no_signal:
@@ -343,13 +356,18 @@ def _run_pipeline(args):
             stage("atomize_standard", _atomize, args, sources, fasta, meta, out / "atomize_standard", "standard",
                   sequence_cache)
         atomdir = out / "atomize"
-        stage(f"atomize_{args.sensitivity}", _atomize, args, sources, fasta, meta, atomdir, args.sensitivity,
-              sequence_cache)
+        if reuse.reused["atomize"]:
+            times[f"atomize_{args.sensitivity}"] = 0.0
+            print(f"atomize_{args.sensitivity}\treused", flush=True)
+        else:
+            stage(f"atomize_{args.sensitivity}", _atomize, args, sources, fasta, meta, atomdir, args.sensitivity,
+                  sequence_cache)
+        reuse.save()
         stage("compare", _compare, args, atomdir, out / "compare")
         stage("plot", _plot, args, atomdir, out / "compare", out / "plot", refine_dir, sequence_cache)
     manifest.write_text(json.dumps({
         "version": __version__, "parameters": vars(args), "stage_seconds": times,
-        "input_filter": input_filter, "qc_counts": qc_counts,
+        "input_filter": input_filter, "qc_counts": qc_counts, "cache_reuse": reuse.reused,
         "total_seconds": perf_counter() - started,
         "n_cores": len(sources), "library_records": [src.key for src in build_sources if src.name in built],
         **({"qc_status": "no_signal"} if no_signal else {}),

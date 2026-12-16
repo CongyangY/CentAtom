@@ -111,3 +111,33 @@ def test_stale_fai_and_index_cache_invalidation(tmp_path, monkeypatch):
     assert io.fasta_sources([path])[0].end0 == 9
     with pytest.raises(ValueError, match="FASTA record 'A' missing or ambiguous"):
         list(io.load_sequences([a]))
+
+
+def test_cached_irregular_fasta_seeks_only_overlapping_blocks(tmp_path, monkeypatch):
+    path = tmp_path / "irregular.fa"
+    cache = tmp_path / "cache"
+    body = (b"aCGt " * 11 + b"\r\nTTgGA\n") * 4000
+    data = b">A\nacgt\n>B\n" + body
+    path.write_bytes(data)
+    expected = b"".join(body.split()).upper()
+    monkeypatch.setattr(io, "_FASTA_CHUNK", 5011)
+    src = io.fasta_sources([path], cache_dir=cache)[1]
+    assert not path.with_suffix(".fa.fai").exists()
+    io._cached_index.cache_clear()
+    monkeypatch.setattr(io, "_scan_fasta", lambda *a, **kw: pytest.fail("rescanned FASTA"))
+    entry = io._fasta_index(path, cache)["B"]
+    reads = []
+
+    class Reader(BytesIO):
+        def read(self, n=-1):
+            reads.append((self.tell(), n))
+            return super().read(n)
+
+    monkeypatch.setattr(io, "open", lambda *args: Reader(data), raising=False)
+    boundary = entry.checkpoints[16]
+    for a, b in [(boundary - 10, boundary), (boundary, boundary + 10),
+                 (boundary - 1, boundary + 1), (len(expected) - 10, len(expected))]:
+        request = replace(src, start0=a, end0=b)
+        assert next(io.load_sequences([request]))[1] == expected[a:b]
+    assert len(reads) == 4
+    assert all(offset > entry.offset and 0 < n <= 2 * entry.stride for offset, n in reads)

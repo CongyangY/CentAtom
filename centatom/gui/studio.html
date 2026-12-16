@@ -339,7 +339,7 @@
         <div>
           <div class="row" style="gap:7px;">
             <strong style="font-size:16px;" data-i18n="appTitle">CentAtom</strong>
-            <span id="ver-badge" class="mono" style="padding:2px 8px;border-radius:999px;background:var(--sidebar);font-size:11px;">v1.2.1</span>
+            <span id="ver-badge" class="mono" style="padding:2px 8px;border-radius:999px;background:var(--sidebar);font-size:11px;">v1.2.2</span>
           </div>
           <div class="muted" style="font-size:12px;" data-i18n="appSub">Whole-chromosome centromere localization &amp; pangenome visual studio</div>
         </div>
@@ -418,6 +418,15 @@
       <details class="advanced" id="advanced-options">
         <summary data-i18n="advancedOptions">⚙️ Advanced Options</summary>
         <div class="option-grid">
+          <div>
+            <label for="refine_mode" data-i18n="refineMode">Localization Mode</label>
+            <select id="refine_mode" class="input-box" aria-describedby="refine-mode-hint">
+              <option value="auto" data-i18n="refineAuto">Auto (Recommended)</option>
+              <option value="te" data-i18n="refineTE">Retrotransposon (TE — recommended for wheat, etc.)</option>
+              <option value="satellite" data-i18n="refineSatellite">Tandem Satellite</option>
+            </select>
+            <span class="muted" id="refine-mode-hint" data-i18n="refineModeHint">Auto handles most genomes; choose TE for wheat and other retrotransposon-centromere species with large arm rDNA/satellite bands.</span>
+          </div>
           <div>
             <label for="sensitivity" data-i18n="sensitivity">Alignment Sensitivity</label>
             <select id="sensitivity" class="input-box">
@@ -635,6 +644,11 @@
         btnClearList: "Clear",
         subCrossList: "Hold Ctrl/Cmd or Shift in the file dialog to import dozens of FASTAs at once. ★ marks reference.",
         advancedOptions: "⚙️ Advanced Options",
+        refineMode: "Localization Mode",
+        refineAuto: "Auto (Recommended)",
+        refineTE: "Retrotransposon (TE — recommended for wheat, etc.)",
+        refineSatellite: "Tandem Satellite",
+        refineModeHint: "Auto handles most genomes; choose TE for wheat and other retrotransposon-centromere species with large arm rDNA/satellite bands.",
         sensitivity: "Alignment Sensitivity",
         standard: "Standard (asm20, fast)",
         sensitive: "Sensitive (short-seed k=11, divergent TEs)",
@@ -729,6 +743,11 @@
         btnClearList: "清空",
         subCrossList: "在弹出的文件夹窗口中按住 Ctrl/Command 或 Shift 可一次多选几十个基因组导入；★ 为参考系。",
         advancedOptions: "⚙️ 高级分析与论文出图选项",
+        refineMode: "着丝粒定位模式",
+        refineAuto: "自动识别（推荐）",
+        refineTE: "反转录转座子着丝粒（TE：小麦等推荐）",
+        refineSatellite: "串联卫星着丝粒（Satellite）",
+        refineModeHint: "默认自动识别即可；分析小麦等反转录转座子着丝粒物种，或染色体臂内部含大型 rDNA/卫星带时，推荐选择 TE 模式。",
         sensitivity: "比对灵敏度",
         standard: "标准（asm20，快速）",
         sensitive: "高灵敏度（短种子 k=11，适合分化较大的转座元件）",
@@ -866,7 +885,7 @@
           const info = await res.json();
           hostMaxCpu = Math.max(1, info.max_cpus || hostMaxCpu);
           selectedCpu = Math.max(1, Math.min(hostMaxCpu, Math.round(hostMaxCpu * 0.75)));
-          document.getElementById("ver-badge").textContent = "v" + (info.version || "1.2.1");
+          document.getElementById("ver-badge").textContent = "v" + (info.version || "1.2.2");
 
           const mm2Dot = document.getElementById("mm2-dot");
           const mm2Txt = document.getElementById("mm2-status-txt");
@@ -1141,6 +1160,7 @@
       const payload = {
         mode,
         threads: selectedCpu,
+        refine_mode: document.getElementById("refine_mode").value,
         sensitivity: document.getElementById("sensitivity").value,
         annotate_lib: document.getElementById("annotate_lib").value.trim(),
         truth_bed: document.getElementById("truth_bed").value.trim(),

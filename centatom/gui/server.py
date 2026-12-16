@@ -27,7 +27,8 @@ import numpy as np
 
 from .. import __version__
 from ..atomize import atomize_sources
-from ..compare import METHODS, compare_atoms
+from ..compare import compare_atoms
+from .._pipeline import DownstreamReuse, check_output_folder, clear_generated, generated_outputs
 from ..fast_kmer import _fast_kmer
 from ..io_utils import (
     SequenceSource,
@@ -670,6 +671,7 @@ class _GuiState:
         self.running = False
         self.run_id = 0
         self.mode = "single"
+        self.refine_mode = "auto"
         self.threads = max(1, min(os.cpu_count() or 4, 4))
         self.started_at = 0.0
         self.elapsed_sec = 0.0
@@ -705,6 +707,7 @@ class _GuiState:
                 "payload_version": self.payload_version,
                 "n_cores": (self.payload or {}).get("n_cores", 0),
                 "mode": self.mode,
+                "refine_mode": self.refine_mode,
                 "threads": self.threads,
                 "elapsed_sec": round(elapsed, 1),
                 "overall_pct": self.overall_pct,
@@ -724,36 +727,8 @@ class _GuiState:
             index += 1
         return path
 
-    @staticmethod
-    def _generated_outputs():
-        # Remove only generated files, even when a user also keeps notes under plot/ etc.
-        formats = ("png", "pdf", "svg")
-        figures = ("fig1_age_landscape", "fig2_distance_and_tree", "fig3_turnover_flux",
-                   "fig4_spatial_refinement", "fig5_spatial_age_gradient", "fig6_repeat_architecture",
-                   "fig6b_monomer_periodicity", "fig1_age_landscape_p*", "fig3_turnover_flux_p*",
-                   "fig4_spatial_refinement_p*", "fig5_spatial_age_gradient_p*", "fig6_repeat_architecture_p*",
-                   "fig0_whole_chrom_scan*", "fig6c_signal_track_overview*")
-        return {
-            ".": ("run_manifest.json", "core_manifest.tsv", "CentAtom_Summary.xlsx"),
-            "refine": ("refined_centromeres.bed", "coarse_candidates.bed", "refine_summary.tsv",
-                       "window_profiles.tsv.gz", "coarse_window_profiles.tsv.gz", "studio_locus_cache.json"),
-            "build-lib": ("centatom_lib.fa", "centatom_lib_meta.tsv", "build_lib_stats.json"),
-            "atomize": ("atomize_summary.tsv", "minimap2.log"),
-            "atomize/atoms": ("*.atoms.tsv.gz",),
-            "compare": ("distance_matrices.npz", "pairwise_distances.tsv", "ordination.tsv",
-                        "turnover_by_sample.tsv", "turnover_by_cluster.tsv", "turnover_by_cluster_age.tsv",
-                        "mantel_pairs.tsv", "mantel_vs_gene.tsv"),
-            "compare/trees": [f"{method}.{ext}" for method in METHODS for ext in ("nwk", "nj.nwk")],
-            "plot": ("FIGURE_GUIDE.md", "recent_burst_summary.tsv", "spatial_age_bins.tsv",
-                     "spatial_age_center_edge.tsv", *(f"{stem}.{ext}" for stem in figures for ext in formats)),
-            "plot/locus_portraits": [f"portrait_*.{ext}" for ext in formats],
-            "plot/pangenome_synteny": [f"synteny_*.{ext}" for ext in formats],
-        }
-
-    @staticmethod
-    def _check_output_folder(folder):
-        if folder.is_symlink() or (folder.exists() and (not folder.is_dir() or folder.resolve() != folder)):
-            raise ValueError(f"Unsafe output folder: {folder}")
+    _check_output_folder = staticmethod(check_output_folder)
+    _clear_generated = staticmethod(clear_generated)
 
     def _prepare_output(self, requested: Path | None, inputs: list[Path], *, mode=None) -> Path:
         """Reserve and test the destination before any genome is opened."""
@@ -777,7 +752,7 @@ class _GuiState:
                     raise
                 # Another Studio instance reserved this number. Try the next one.
 
-        for sub in (*self._generated_outputs(), "studio_exports"):
+        for sub in (*generated_outputs(), "studio_exports", ".centatom_cache"):
             folder = outdir / sub
             self._check_output_folder(folder)
             if folder.is_dir():
@@ -785,17 +760,6 @@ class _GuiState:
                 with tempfile.TemporaryFile(dir=folder):
                     pass
         return outdir
-
-    def _clear_generated(self, outdir):
-        # Keep previous results intact if FASTA validation fails. Recheck the
-        # folders after indexing before removing any generated files.
-        for sub, patterns in self._generated_outputs().items():
-            folder = outdir / sub
-            self._check_output_folder(folder)
-            if folder.is_dir():
-                for pattern in patterns:
-                    for path in folder.glob(pattern):
-                        path.unlink()
 
     def start_job(self, config: dict):
         with self.lock:
@@ -828,6 +792,9 @@ class _GuiState:
                 raise ValueError("Reference FASTA must be one of the input files.")
             raw_out = _clean_path_str(config.get("outdir"))
             requested = Path(raw_out).expanduser() if raw_out else None
+            refine_mode = config.get("refine_mode", "auto")
+            if refine_mode not in ("auto", "te", "satellite"):
+                raise ValueError("Localization mode must be auto, te or satellite.")
             sensitivity = config.get("sensitivity", "standard")
             if sensitivity not in ("standard", "sensitive"):
                 raise ValueError("Alignment sensitivity must be standard or sensitive.")
@@ -846,6 +813,7 @@ class _GuiState:
                 new_dir = requested is None or not requested.exists()
                 outdir = self._prepare_output(requested, [*files, *optional.values()], mode=mode)
             self.mode = mode
+            self.refine_mode = refine_mode
             self.run_id += 1
             self.payload_version += 1
             self.truth_bed = optional.get("truth_bed")
@@ -873,7 +841,8 @@ class _GuiState:
             worker.start()
             self.running = True
 
-    def _prepare_sources(self, fasta_paths: list[Path], *, normalize_chroms: bool = False
+    def _prepare_sources(self, fasta_paths: list[Path], *, normalize_chroms: bool = False,
+                         cache_dir=None, shared_cache_dir=None
                          ) -> tuple[list[SequenceSource], dict[str, str]]:
         raw_sources = []
         used_samples: set[str] = set()
@@ -899,7 +868,7 @@ class _GuiState:
             used_samples.add(sample_id)
             path_to_sample[str(p)] = sample_id
 
-            for src in fasta_sources([p]):
+            for src in fasta_sources([p], cache_dir=cache_dir, shared_cache_dir=shared_cache_dir):
                 raw_sources.append(
                     SequenceSource(sample_id, src.chrom, src.path, src.record, src.start0, src.end0)
                 )
@@ -924,10 +893,22 @@ class _GuiState:
                 os.environ[key] = "1"
 
             t0 = time.perf_counter()
-            sources, path_to_sample = self._prepare_sources(files, normalize_chroms=self.normalize_chroms)
+            cache = outdir / ".centatom_cache"
+            shared = self.default_workdir.resolve() / ".centatom_cache"
+            try:
+                self._check_output_folder(shared)
+                shared.mkdir(exist_ok=True)
+                with tempfile.TemporaryFile(dir=shared):
+                    pass
+            except (OSError, ValueError):
+                # A read-only Studio workdir does not preclude a writable run directory.
+                shared = None
+            sources, path_to_sample = self._prepare_sources(
+                files, normalize_chroms=self.normalize_chroms, cache_dir=cache, shared_cache_dir=shared,
+            )
             ref_sample = path_to_sample.get(ref_path)
             with self.plot_lock:
-                self._clear_generated(outdir)
+                self._clear_generated(outdir, ".", "refine")
             self._refine_progress(0, len(sources))
 
             threads = self.threads
@@ -936,7 +917,8 @@ class _GuiState:
                 refine_dir = outdir / "refine"
                 sequence_cache = {}
                 refined = refine_sources(sources, refine_dir, threads=threads, sequence_cache=sequence_cache,
-                                         progress_callback=self._refine_progress)
+                                         refine_mode=self.refine_mode, progress_callback=self._refine_progress,
+                                         cache_dir=cache, shared_cache_dir=shared)
                 write_tsv(
                     outdir / "core_manifest.tsv",
                     ("sample", "chrom", "fasta_path", "record", "start0", "end0", "qc_status"),
@@ -949,6 +931,7 @@ class _GuiState:
                     ),
                 )
                 payload = build_studio_payload(outdir, stage=1)
+                payload["refine_mode"] = self.refine_mode
                 payload["input_filter"] = self.input_filter
                 d1 = time.perf_counter() - t0
                 with self.lock:
@@ -962,9 +945,14 @@ class _GuiState:
                 # Step 2: De novo satellite & retrotransposon library discovery
                 t1 = time.perf_counter()
                 lib_dir = outdir / "build-lib"
-                selected = [s for s in refined if s.qc_status != "no_signal"]
-                stats = build_library(((s.name, seq) for s, seq in load_sequences(selected, sequence_cache)),
-                                      lib_dir, threads=threads, annotate_lib=optional.get("annotate_lib"))
+                with self.plot_lock:
+                    reuse = DownstreamReuse(outdir, refined, self.sensitivity, annotate_lib=optional.get("annotate_lib"))
+                    self._clear_generated(outdir, "compare", "plot")
+                stats = reuse.stats
+                if stats is None:
+                    selected = [s for s in refined if s.qc_status != "no_signal"]
+                    stats = build_library(((s.name, seq) for s, seq in load_sequences(selected, sequence_cache)),
+                                          lib_dir, threads=threads, annotate_lib=optional.get("annotate_lib"))
                 if stats.get("qc_status") == "no_signal":
                     with self.lock:
                         self.step_states[1] = {"status": "wait", "time": ""}
@@ -983,14 +971,16 @@ class _GuiState:
                 # Step 3: Non-overlapping nested repeat atomization
                 t2 = time.perf_counter()
                 atom_dir = outdir / "atomize"
-                atomize_sources(
-                    refined,
-                    lib_dir / "centatom_lib.fa",
-                    lib_dir / "centatom_lib_meta.tsv",
-                    atom_dir,
-                    sensitivity=self.sensitivity,
-                    threads=threads, sequence_cache=sequence_cache,
-                )
+                if not reuse.reused["atomize"]:
+                    atomize_sources(
+                        refined,
+                        lib_dir / "centatom_lib.fa",
+                        lib_dir / "centatom_lib_meta.tsv",
+                        atom_dir,
+                        sensitivity=self.sensitivity,
+                        threads=threads, sequence_cache=sequence_cache,
+                    )
+                reuse.save()
                 payload = build_studio_payload(outdir, stage=3, previous=payload,
                                                truth_intervals=_bed_intervals(self.truth_bed))
                 d3 = time.perf_counter() - t2
@@ -1021,6 +1011,7 @@ class _GuiState:
                         {
                             "version": __version__,
                             "gui_mode": self.mode,
+                            "refine_mode": self.refine_mode,
                             "threads": threads,
                             "sensitivity": self.sensitivity,
                             "normalize_chroms": self.normalize_chroms,
@@ -1036,6 +1027,7 @@ class _GuiState:
                             "total_seconds": round(total_elapsed, 3),
                             "n_cores": len(refined),
                             "input_filter": self.input_filter,
+                            "cache_reuse": reuse.reused,
                             "qc_counts": Counter(s.qc_status for s in refined),
                         },
                         indent=2,

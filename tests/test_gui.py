@@ -102,16 +102,19 @@ def studio_http(tmp_path, monkeypatch):
         server_port=8765, RequestHandlerClass=handler))
     server = gui.create_server(workdir=tmp_path)
 
-    def get(url, status=200):
-        headers = f"GET {url} HTTP/1.0\r\nHost: 127.0.0.1:8765\r\n\r\n"
+    def request(url, status=200, *, body=None):
+        data = b"" if body is None else json.dumps(body, default=str).encode()
+        method = "GET" if body is None else "POST"
+        headers = (f"{method} {url} HTTP/1.0\r\nHost: 127.0.0.1:8765\r\n"
+                   f"Origin: http://127.0.0.1:8765\r\nContent-Length: {len(data)}\r\n\r\n")
         response = bytearray()
-        conn = SimpleNamespace(makefile=lambda *args: BytesIO(headers.encode()), sendall=response.extend)
+        conn = SimpleNamespace(makefile=lambda *args: BytesIO(headers.encode() + data), sendall=response.extend)
         server.RequestHandlerClass(conn, ("127.0.0.1", 9999), server)
         head, data = bytes(response).split(b"\r\n\r\n", 1)
         assert head.startswith(f"HTTP/1.0 {status} ".encode()), data[:200]
         return data
 
-    return server.gui_state, get
+    return server.gui_state, request
 
 
 def test_status_is_lightweight_and_payload_is_versioned(studio_http):
@@ -135,11 +138,12 @@ def test_gui_pipeline_runner_and_payload_end_to_end(tmp_path, studio_http, monke
     fastas = sorted(str(p) for p in qdata.glob("*.fa.gz"))
     assert len(fastas) >= 2
 
-    state, get = studio_http
+    state, request = studio_http
     run_outdir = tmp_path / "gui_cross_out"
     # Request 999 threads to verify strict clamping at host os.cpu_count()
-    state.start_job({
+    request("/api/run", body={
         "mode": "cross",
+        "refine_mode": "auto",
         "threads": 999,
         "fastas": fastas[:2],
         "ref_fasta": fastas[0],
@@ -164,7 +168,8 @@ def test_gui_pipeline_runner_and_payload_end_to_end(tmp_path, studio_http, monke
     assert all(s["status"] == "done" for s in final_status["step_states"])
 
     assert final_status["payload_version"] == 5
-    payload = json.loads(get("/api/payload"))["payload"]
+    payload = json.loads(request("/api/payload"))["payload"]
+    assert payload["refine_mode"] == final_status["refine_mode"] == "auto"
     assert payload["n_cores"] == 2
     assert payload["n_samples"] == 2
     assert len(payload["table_rows"]) == 2
@@ -184,10 +189,10 @@ def test_gui_pipeline_runner_and_payload_end_to_end(tmp_path, studio_http, monke
     assert {p.name for p in plot.glob("*.tsv")} == {
         "recent_burst_summary.tsv", "spatial_age_bins.tsv", "spatial_age_center_edge.tsv"}
     assert not list(plot.rglob("*.pdf")) and not list(plot.rglob("*.svg"))
-    assert get("/api/download_xlsx") == (run_outdir / "CentAtom_Summary.xlsx").read_bytes()
+    assert request("/api/download_xlsx") == (run_outdir / "CentAtom_Summary.xlsx").read_bytes()
     assert not (run_outdir / "refine" / "studio_locus_cache.json").exists()
-    get("/api/figure_file?path=../test&fmt=pdf", 400)
-    get("/api/figure_file?path=fig1_age_landscape&fmt=pdf", 400)
+    request("/api/figure_file?path=../test&fmt=pdf", 400)
+    request("/api/figure_file?path=fig1_age_landscape&fmt=pdf", 400)
 
     # The handler must not run the full suite, render siblings or embed a PNG.
     from centatom.gui import server as gui
@@ -196,7 +201,7 @@ def test_gui_pipeline_runner_and_payload_end_to_end(tmp_path, studio_http, monke
     last_png = plot / f"{last_stem}.png"
     expected = last_png.read_bytes()
     last_png.unlink()
-    assert get(f"/api/figure_file?path={last_stem}&fmt=png") == expected
+    assert request(f"/api/figure_file?path={last_stem}&fmt=png") == expected
     generated = set()
     for kind in ("locus_portrait", "spacing_spec", "synteny_pan"):
         entry = cli_figs[kind][0]
@@ -204,7 +209,7 @@ def test_gui_pipeline_runner_and_payload_end_to_end(tmp_path, studio_http, monke
         stem = entry["stem"]
         for fmt in ("pdf", "svg"):
             url = f"/api/figure_file?path={stem}&fmt={fmt}&download=1"
-            data = get(url)
+            data = request(url)
             path = plot / f"{stem}.{fmt}"
             generated.add(path)
             assert set(plot.rglob("*.pdf")) | set(plot.rglob("*.svg")) == generated
@@ -214,7 +219,7 @@ def test_gui_pipeline_runner_and_payload_end_to_end(tmp_path, studio_http, monke
             else:
                 assert b"<svg" in data and b"<text" in data and b"<image" not in data
     monkeypatch.setattr(gui, "_render_cli_figure", lambda *a: pytest.fail("uncached export"))
-    assert get(url) == data
+    assert request(url) == data
 
 
 def test_gui_http_server_loopback_when_permitted(tmp_path):
@@ -241,17 +246,18 @@ def test_gui_http_server_loopback_when_permitted(tmp_path):
         server.server_close()
 
 
-def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
+def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path, studio_http):
     """Re-running a new genome (with ChrM/ChrC) in the SAME outdir must purge stale atoms and skip organelles."""
     repo_root = Path(__file__).resolve().parent.parent
     qdata = repo_root / "examples" / "quickstart" / "data"
     fastas = sorted(str(p) for p in qdata.glob("*.fa.gz"))
     shared_out = tmp_path / "Run_01"
-    state = _GuiState(tmp_path)
+    state, request = studio_http
 
     # Run #1: accA_Chr1 into Run_01
-    state.start_job({
+    request("/api/run", body={
         "mode": "single",
+        "refine_mode": "te",
         "threads": 2,
         "fasta": fastas[0],
         "outdir": str(shared_out),
@@ -261,6 +267,10 @@ def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
         time.sleep(0.15)
     assert state.snapshot()["error"] == ""
     assert state.snapshot()["overall_pct"] == 100
+    assert state.snapshot()["refine_mode"] == state.payload["refine_mode"] == "te"
+    assert json.loads((shared_out / "run_manifest.json").read_text())["refine_mode"] == "te"
+    row, = read_tsv(shared_out / "refine/refine_summary.tsv")
+    assert row["refine_mode"] == row["selected_mode"] == "te"
 
     # Build a synthetic multi-record FASTA with Chr1, Chr2 + ChrM + ChrC
     from centatom.io_utils import read_fasta, write_fasta
@@ -310,6 +320,7 @@ def test_gui_same_outdir_rerun_and_organelle_filtering(tmp_path):
     assert p2["n_cores"] == 2
     assert p2["n_samples"] == 1
     manifest = json.loads((shared_out / "run_manifest.json").read_text())
+    assert manifest["refine_mode"] == p2["refine_mode"] == st2["refine_mode"] == "auto"
     assert manifest["input_filter"] == p2["input_filter"] == {
         "skipped_short_records": 1, "skipped_short_bp": 2000, "skipped_organelle_records": 2,
         "min_seq_bp_applied": 500_000,
@@ -331,6 +342,7 @@ def test_studio_html_has_no_synthetic_data_and_marks_cli_figures():
     studio_path = Path(__file__).resolve().parent.parent / "centatom" / "gui" / "studio.html"
     text = studio_path.read_text(encoding="utf-8")
     forbidden = (
+        "AG" + "D",
         "Zavitan",
         "IG99236",
         "NU01954",
@@ -350,9 +362,15 @@ def test_studio_html_has_no_synthetic_data_and_marks_cli_figures():
     assert text.count("cliRendered: true") == 4
     assert 'id: "signal_overview"' in text and "liveData.cli_figures?.signal_overview?.length" in text
     assert 'id="advanced-options"' in text and "高级分析与论文出图选项" in text
-    for field in ("sensitivity", "annotate_lib", "truth_bed", "signal_track", "signal_label",
+    for field in ("refine_mode", "sensitivity", "annotate_lib", "truth_bed", "signal_track", "signal_label",
                   "gene_dist", "normalize_chroms"):
         assert f'id="{field}"' in text and f'{field}:' in text
+    for key in ("refineMode", "refineAuto", "refineTE", "refineSatellite", "refineModeHint"):
+        assert f'data-i18n="{key}"' in text and text.count(f'{key}: "') == 2
+    assert 'refine_mode: document.getElementById("refine_mode").value' in text
+    assert "Localization Mode" in text and "着丝粒定位模式" in text
+    assert "反转录转座子着丝粒（TE：小麦等推荐）" in text
+    assert text.count("Retrotransposon (TE — recommended for wheat, etc.)") == 2
 
 
 def test_gui_figure_file_endpoint_when_permitted(tmp_path):
@@ -694,12 +712,22 @@ def test_gui_validates_advanced_paths_before_output(tmp_path):
     assert not state.running and marker.read_text() == "previous"
 
 
+def test_api_run_rejects_invalid_localization_before_preparing_output(tmp_path, studio_http):
+    state, request = studio_http
+    genome = tmp_path / "test.fa"
+    genome.write_text(">Chr1\nACGT\n")
+    out = tmp_path / "rejected"
+    error = request("/api/run", 400, body=dict(fasta=genome, outdir=out, refine_mode="unknown"))
+    assert "Localization mode" in json.loads(error)["error"]
+    assert not state.running and not out.exists()
+
+
 def test_advanced_options_and_signal_export_parity(tmp_path, studio_http):
     import gzip
     import numpy as np
     from centatom.io_utils import read_fasta, write_fasta
 
-    state, get = studio_http
+    state, request = studio_http
     data = Path(__file__).resolve().parents[1] / "examples/quickstart/data"
     files = []
     for name, chrom, path in zip("ABC", ("chr01", "Chr1", "1"), sorted(data.glob("*.fa.gz"))):
@@ -714,21 +742,23 @@ def test_advanced_options_and_signal_export_parity(tmp_path, studio_http):
     track.write_text("A/Chr1\t200000\t300000\t0.8\nA/Chr1\t300000\t400000\t4.2\n")
     np.savez(tmp_path / "genes.npz", samples=list("ABC"), chromosomes=["Chr1"],
              D_gene_chr=[[[0, .15, .3], [.15, 0, .2], [.3, .2, 0]]])
-    options = dict(sensitivity="sensitive", annotate_lib=str(tmp_path / "known.fa"),
+    options = dict(refine_mode="satellite", sensitivity="sensitive", annotate_lib=str(tmp_path / "known.fa"),
                    truth_bed=str(tmp_path / "truth.bed.gz"), normalize_chroms=True,
                    signal_track=str(track), signal_label="CENH3 ChIP/input", gene_dist=str(tmp_path / "genes.npz"))
     out = tmp_path / "studio"
-    state.start_job(dict(options, mode="cross", fastas=files, threads=2, outdir=out))
+    request("/api/run", body=dict(options, mode="cross", fastas=files, threads=2, outdir=out))
     deadline = time.monotonic() + 120
     while state.running and time.monotonic() < deadline:
         time.sleep(0.1)
     assert not state.running and not state.error, state.error
     manifest = json.loads((out / "run_manifest.json").read_text())
     assert {k: manifest[k] for k in options} == options
+    assert {r["refine_mode"] for r in read_tsv(out / "refine/refine_summary.tsv")} == {"satellite"}
     assert "-k 11" in (out / "atomize/minimap2.log").read_text()
     assert [r["record"] for r in read_tsv(out / "core_manifest.tsv")] == ["chr01", "Chr1", "1"]
     assert any(row["permutations"] == "9999" for row in read_tsv(out / "compare/mantel_vs_gene.tsv"))
-    data = json.loads(get("/api/payload"))["payload"]
+    data = json.loads(request("/api/payload"))["payload"]
+    assert data["refine_mode"] == "satellite"
     assert data["n_homologous_chroms"] == 1 and not data["can_normalize_homologs"]
     assert data["turnover_groups"][0]["gene_distance"]
     assert data["barcode_detail_list"][0]["reference"]
@@ -742,16 +772,16 @@ def test_advanced_options_and_signal_export_parity(tmp_path, studio_http):
         png = out / "plot" / f"{stem}.png"
         preview = png.read_bytes()
         png.unlink()
-        assert get(url + "png") == preview
-        svg = get(url + "svg").decode()
+        assert request(url + "png") == preview
+        svg = request(url + "svg").decode()
         assert "CENH3 ChIP/input" in svg and "Peak 4.2×" in svg and "TestSAT" in svg
         assert "<text" in svg and "<image" not in svg and "Arial" in svg
         if kind == "locus_portrait":
             assert ">E</text>" in svg and "#8c510a" in svg
         else:
             assert "CentAtom core" in svg and "B / Chr1" not in svg
-            assert get(url + "tiff").startswith(b"II*\x00")
-        pdf = get(url + "pdf")
+            assert request(url + "tiff").startswith(b"II*\x00")
+        pdf = request(url + "pdf")
         assert pdf.startswith(b"%PDF-") and b"/FontFile2" in pdf and b"/Subtype /Image" not in pdf
 
 
@@ -761,7 +791,7 @@ def test_portable_output_can_contain_cwd_but_rejects_runtime_and_input(tmp_path,
     app = project / "CentAtom"
     app.mkdir(parents=True)
     monkeypatch.chdir(app)
-    genome = tmp_path / "参考基因组及相关注释" / "AGD.fa"
+    genome = tmp_path / "参考基因组及相关注释" / "wheat.fa"
     genome.parent.mkdir()
     genome.write_text(">1A\nACGT")
     runtime = tmp_path / "_MEI123"
@@ -850,3 +880,51 @@ def test_studio_reports_indexing_and_record_progress_before_payload(tmp_path, mo
     snap = state.snapshot()
     assert not snap["running"] and snap["overall_pct"] == 28
     assert snap["step_states"][0]["status"] == "done" and snap["step_states"][0]["time"].endswith("s")
+
+
+def test_studio_reruns_keep_cache_and_refresh_figure_inputs(tmp_path, monkeypatch):
+    from centatom.gui import server
+
+    state = _GuiState(tmp_path)
+    out = tmp_path / "result"
+    fasta = Path(__file__).resolve().parents[1] / "examples/quickstart/data/accA_Chr1.fa.gz"
+    truth = tmp_path / "truth.bed"
+    truth.write_text("Chr1\t260000\t540000\n")
+    jobs = []
+    plot = server.plot_results
+
+    def capture(*args, **kw):
+        jobs.append(kw["truth_bed"])
+        return plot(*args, **kw)
+
+    monkeypatch.setattr(server, "plot_results", capture)
+
+    def run(**options):
+        state.start_job(dict(fasta=fasta, outdir=out, threads=2, refine_mode="te", **options))
+        deadline = time.monotonic() + 60
+        while state.running and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not state.running and not state.error, state.error
+        return json.loads((out / "run_manifest.json").read_text())["cache_reuse"]
+
+    assert run() == {"build_lib": False, "atomize": False}
+    primary = out / ".centatom_cache"
+    assert (primary / "downstream_state.json").is_file()
+    assert list((tmp_path / ".centatom_cache").glob("candidate-*.npz"))
+    monkeypatch.setattr(server, "build_library", lambda *a, **kw: pytest.fail("unexpected build"))
+    with monkeypatch.context() as scoped:
+        scoped.setattr(server, "atomize_sources", lambda *a, **kw: pytest.fail("unexpected remap"))
+        assert run(truth_bed=truth) == {"build_lib": True, "atomize": True}
+    assert state.payload["barcode_detail_list"][0]["reference"]
+    assert run(sensitivity="sensitive") == {"build_lib": True, "atomize": False}
+    assert jobs == [None, truth, None]
+    assert "-k 11" in (out / "atomize/minimap2.log").read_text()
+    assert not state.payload["barcode_detail_list"][0]["reference"]
+
+
+def test_studio_rejects_symlinked_cache_before_starting(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / ".centatom_cache").symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="Unsafe output folder"):
+        _GuiState(tmp_path)._prepare_output(out, [])

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.2 — 2026-12-16
+
+- **Whole-chromosome localization.** Native auto mode searches for an interior satellite first. When only a distal array qualifies, a strong interior TE peak takes priority and the array remains a reported alternative. A distal satellite can still win in the absence of a strong interior peak.
+- **TE localization.** The native scan screens tandem repeats in all modes and scales the TE end guard to 2.5% of chromosome length, capped at 20 Mb. Mixed tiles can span a continuous TE signal without contributing to similarity or defining its peak.
+- **Desktop Studio.** Advanced Options now offers Auto, Retrotransposon (TE) and Tandem Satellite localization in English and Chinese. Studio records the requested mode in the run manifest.
+- **Reruns.** The CLI and Studio cache FASTA indexes, whole-chromosome scans and candidate refinements across modes. Rerunning in the same directory reuses compatible repeat libraries and atom mappings, then regenerates comparisons and figures.
+
 ## 1.2.1 — 2026-12-16
 
 - **Draft assemblies.** The CLI and Desktop Studio use the same per-FASTA organelle filter and adaptive scaffold cutoff (1% of the longest sequence, bounded to 500 kb–5 Mb). Standard chromosome names retain the 500 kb threshold when the assembly has a record of at least 2 Mb. `--min-seq-bp 0` retains all records. Explicit manifests and BED inputs bypass filtering. Run manifests report exclusions and QC counts.

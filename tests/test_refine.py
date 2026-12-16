@@ -215,6 +215,73 @@ def test_native_satellite_ignores_chromosome_tip_and_auto_switches_by_length():
     assert overlap / union >= 0.85
 
 
+@pytest.fixture(scope="module")
+def capped_chromosome():
+    rng = np.random.default_rng(122)
+    bases = np.frombuffer(b"ACGT", dtype=np.uint8)
+    seq = bases[rng.integers(4, size=20_000_000, dtype=np.uint8)].tobytes()
+    # Two distal arrays competing with any signal on the chromosome arms.
+    left = (seq[:178] * 6000)[:1_000_000]
+    right = (seq[-385:] * 2600)[:1_000_000]
+    return seq[:500_000] + left + seq[1_500_000:18_500_000] + right + seq[19_500_000:]
+
+
+def test_native_distal_satellite_without_interior_te_is_retained(capped_chromosome):
+    result = refine_sequence(capped_chromosome, coarse_locator="native", coarse_flank_bp=500_000)
+    assert result["selected_mode"] == "satellite"
+    assert 500_000 <= result["coarse_peak0"] < 1_500_000
+    assert 500_000 <= result["peak_start0"] < 1_500_000
+    assert result["branch_conflict"] == 0
+
+
+@pytest.mark.parametrize("span", [100_000, 750_000])
+def test_native_interior_satellite_precedes_stronger_terminal_caps(capped_chromosome, span):
+    seq = capped_chromosome
+    start = 9_000_000
+    seq = seq[:start] + (seq[2_000_000:2_000_566] * 1400)[:span] + seq[start + span:]
+    options = dict(coarse_locator="native", coarse_flank_bp=500_000)
+    result = refine_sequence(seq, **options)
+    assert result["selected_mode"] == "satellite"
+    assert start <= result["coarse_peak0"] < start + span
+    assert start <= result["peak_start0"] < start + span
+    forced = refine_sequence(seq, refine_mode="satellite", **options)
+    assert 500_000 <= forced["peak_start0"] < 1_500_000
+
+
+@pytest.mark.parametrize("mode", ["auto", "te"])
+def test_native_te_peak_beats_tandem_caps(capped_chromosome, mode):
+    seq = capped_chromosome
+    # A repeated long element distinct from the background and the two caps.
+    core = seq[3_000_000:3_045_000] * 45
+    start = 11_000_000
+    seq = seq[:start] + core + seq[start + len(core):]
+    if mode == "te":
+        # A second, interstitial 3 Mb tandem tract beyond the old 5 Mb guard.
+        seq = seq[:5_250_000] + (seq[:178] * 17000)[:3_000_000] + seq[8_250_000:]
+        # One positive probe inside the TE core must not split its flanking signal.
+        seq = seq[:12_000_000] + (seq[:178] * 113)[:20_000] + seq[12_020_000:]
+    result = refine_sequence(seq, refine_mode=mode, coarse_locator="native", coarse_flank_bp=750_000)
+    assert result["selected_mode"] == "te"
+    assert start <= result["coarse_peak0"] < start + len(core)
+    assert start <= result["peak_start0"] < start + len(core)
+    profile = result["coarse_profile"]
+    assert not profile["eligible"][2:6].any() and not profile["eligible"][-6:-2].any()
+    if mode == "auto":
+        assert result["branch_conflict"] == 1 and result["alt_branch"] == "satellite"
+        assert result["coarse_candidates"][1][:2] == (result["alt_start0"], result["alt_end0"])
+        assert 500_000 <= result["coarse_candidates"][1][2] < 1_500_000
+    else:
+        assert not profile["eligible"][21:33].any()
+        assert not profile["eligible"][48]
+        assert result["coarse_start0"] < 12_000_000 < 12_250_000 < result["coarse_end0"]
+        assert result["branch_conflict"] == 0
+
+
+def test_native_forced_te_has_candidates_when_every_tile_is_tandem(capped_chromosome):
+    result = refine_sequence(capped_chromosome[:178] * 12000, coarse_locator="native", refine_mode="te")
+    assert result["selected_mode"] == "te" and result["coarse_candidates"]
+
+
 def test_bed_locator_pads_candidate_and_preserves_record_coordinates(tmp_path):
     from centatom.io_utils import SequenceSource, read_tsv
     from centatom.refine import refine_sources
@@ -520,3 +587,186 @@ def test_refine_sources_progress_keeps_serial_output_order(tmp_path):
     assert [r["chrom"] for r in read_tsv(tmp_path / "parallel/refine_summary.tsv")] == [s.chrom for s in sources]
     assert (tmp_path / "serial/refined_centromeres.bed").read_bytes() == (
         tmp_path / "parallel/refined_centromeres.bed").read_bytes()
+
+
+def _refine_outputs(out):
+    from centatom.io_utils import read_tsv
+
+    rows = read_tsv(out / "refine_summary.tsv")
+    for row in rows:
+        for field in ("locator_seconds", "refine_seconds", "runtime_sec"):
+            del row[field]
+    return rows, [(out / name).read_bytes() for name in (
+        "refined_centromeres.bed", "coarse_candidates.bed",
+        "window_profiles.tsv.gz", "coarse_window_profiles.tsv.gz",
+    )]
+
+
+def _clear_refine_memory():
+    from centatom import io_utils, refine
+
+    refine._SCAN_CACHE.clear()
+    refine._CANDIDATE_CACHE.clear()
+    io_utils._cached_index.cache_clear()
+
+
+def test_cross_mode_cache_matches_cold_outputs_and_avoids_full_reads(tmp_path, monkeypatch):
+    from centatom import io_utils as io, refine
+
+    rng = np.random.default_rng(123)
+    dna = np.frombuffer(b"ACGT", dtype=np.uint8)[rng.integers(4, size=6_400_000, dtype=np.uint8)].tobytes()
+    te = dna[:2_400_000] + dna[800_000:845_000] * 16 + dna[3_120_000:]
+    sat = dna[:3_000_000] + (dna[:178] * 4000)[:700_000] + dna[3_700_000:]
+    path = tmp_path / "genome.fa"
+    io.write_fasta([("Chr1", te), ("Chr2", sat)], path)
+
+    def run(mode, out, **kw):
+        sources = io.fasta_sources([path], cache_dir=out / ".centatom_cache")
+        refine.refine_sources(sources, out, coarse_locator="native", coarse_flank_bp=250_000,
+                              refine_mode=mode, threads=2, **kw)
+        return _refine_outputs(out)
+
+    expected = {}
+    for mode in ("auto", "te", "satellite"):
+        _clear_refine_memory()
+        expected[mode] = run(mode, tmp_path / mode)
+    assert [r["selected_mode"] for r in expected["auto"][0]] == ["te", "satellite"]
+
+    _clear_refine_memory()
+    out = tmp_path / "rerun"
+    assert run("auto", out) == expected["auto"]
+    reads = []
+    original = io._read_interval
+
+    def trace(handle, entry, start, end):
+        reads.append((entry.name, start, end))
+        return original(handle, entry, start, end)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("recomputed a cached scan")
+
+    monkeypatch.setattr(io, "_read_interval", trace)
+    monkeypatch.setattr(io, "_scan_fasta", forbidden)
+    monkeypatch.setattr(refine, "_locator_redundancy", forbidden)
+    monkeypatch.setattr(refine, "_te_profile", forbidden)
+    _clear_refine_memory()
+    assert run("te", out) == expected["te"]
+    row = expected["te"][0][1]
+    assert reads == [("Chr2", int(row["candidate_start0"]), int(row["candidate_end0"]))]
+    assert reads[0][2] - reads[0][1] < len(sat)
+    assert run("satellite", out) == expected["satellite"]
+    reads.clear()
+    monkeypatch.setattr(refine, "_refine_candidate", forbidden)
+    fresh = tmp_path / "other"
+    for directory in (fresh, out):
+        for mode in ("auto", "te", "satellite", "auto"):
+            if directory == out:
+                _clear_refine_memory()
+            assert run(mode, directory) == expected[mode]
+    assert not reads
+    windows = {}
+    assert run("auto", fresh, sequence_cache=windows) == expected["auto"]
+    assert len(reads) == 2
+    for record, left, right in reads:
+        seq = te if record == "Chr1" else sat
+        assert right - left < len(seq)
+        assert windows["genome", record] == (left, seq[left:right])
+
+
+def test_satellite_first_reuses_compact_scan_and_isolates_arrays(tmp_path, monkeypatch):
+    from centatom import io_utils as io, refine
+
+    rng = np.random.default_rng(908)
+    seq = np.frombuffer(b"ACGT", dtype=np.uint8)[rng.integers(4, size=8_000_000, dtype=np.uint8)].tobytes()
+    seq = seq[:3_960_000] + (seq[:178] * 500)[:80_000] + seq[4_040_000:]
+    path = tmp_path / "compact.fa"
+    io.write_fasta([("chr", b"N" * 153 + seq)], path)
+    src = io.SequenceSource("s", "chr", path, "chr", 153, len(seq) + 153)
+    cache = tmp_path / "cache"
+
+    def call(mode):
+        lazy = refine._SourceSequence(src, (cache,))
+        return refine.refine_sequence(lazy, coarse_locator="native", coarse_flank_bp=200_000, refine_mode=mode)
+
+    first = call("satellite")
+    assert first["locator_window_bp"] == 20_000
+    assert not list(cache.glob("te-*.npz"))
+    starts = first["starts"].copy()
+    raw = first["coarse_profile"]["redundancy"].copy()
+    first["starts"][:] = -1
+    first["coarse_profile"]["redundancy"][:] = -1
+    monkeypatch.setattr(refine, "_locator_redundancy", lambda *a: pytest.fail("repeated tandem scan"))
+    second = call("auto")
+    assert second["selected_mode"] == "satellite"
+    np.testing.assert_array_equal(second["starts"], starts)
+    np.testing.assert_array_equal(second["coarse_profile"]["redundancy"], raw)
+    assert len(list(cache.glob("te-*.npz"))) == 1
+    _clear_refine_memory()
+    monkeypatch.setattr(refine, "load_sequences", lambda *a: pytest.fail("read chromosome on disk hit"))
+    third = call("auto")
+    np.testing.assert_array_equal(third["starts"], starts)
+    np.testing.assert_array_equal(third["coarse_profile"]["redundancy"], raw)
+
+
+def test_refine_cache_invalidates_parameters_source_and_corrupt_entry(tmp_path, monkeypatch):
+    import os
+    from centatom import io_utils as io, refine
+
+    path = tmp_path / "source.fa"
+    path.write_bytes(b">chr\n" + b"ACGT" * 50_000)
+    out = tmp_path / "run"
+    counts = [0, 0]
+
+    def count(fn, index):
+        def measured(*args, **kw):
+            counts[index] += 1
+            return fn(*args, **kw)
+        return measured
+
+    monkeypatch.setattr(refine, "_locator_redundancy", count(refine._locator_redundancy, 0))
+    monkeypatch.setattr(refine, "_refine_candidate", count(refine._refine_candidate, 1))
+
+    def run(**kw):
+        return refine.refine_sources(io.fasta_sources([path]), out, coarse_locator="native", refine_mode="te", **kw)
+
+    run()
+    run()
+    assert counts == [1, 1]
+    cache = out / ".centatom_cache"
+    _clear_refine_memory()
+    next(cache.glob("candidate-*.npz")).write_bytes(b"truncated")
+    run()
+    assert counts == [1, 2]
+    run(window_bp=10_000)
+    assert counts == [1, 3]
+    run(min_period=100)
+    assert counts == [2, 4]
+    stamp = path.stat().st_mtime_ns
+    path.write_bytes(b">chr\n" + b"N" * 200_000)
+    os.utime(path, ns=(stamp + 2_000_000_000,) * 2)
+    assert run()[0].qc_status == "no_signal"
+    assert counts == [3, 5]
+    path.write_bytes(b">chr\n" + b"T" * 210_000)
+    os.utime(path, ns=(stamp + 2_000_000_000,) * 2)
+    run()
+    assert counts == [4, 6]
+
+
+def test_cached_gzip_and_bed_skip_sequence_stream(tmp_path, monkeypatch):
+    from centatom import io_utils as io, refine
+
+    path = tmp_path / "input.fa.gz"
+    io.write_fasta([("chr1", b"ACTG" * 50_000), ("chr2", b"CTGA" * 50_000)], path)
+    bed = tmp_path / "intervals.bed"
+    bed.write_text("chr1\t20000\t100000\nchr2\t70000\t110000\n")
+    out = tmp_path / "calls"
+    cache = out / ".centatom_cache"
+
+    def run():
+        refine.refine_sources(io.fasta_sources([path], cache_dir=cache), out, coarse_bed=bed, coarse_flank_bp=1000)
+        return _refine_outputs(out)
+
+    expected = run()
+    _clear_refine_memory()
+    monkeypatch.setattr(io, "_scan_fasta", lambda *a, **kw: pytest.fail("decompressed cached input"))
+    assert run() == expected

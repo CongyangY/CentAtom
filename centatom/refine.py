@@ -2,6 +2,8 @@
 
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import replace
+import gzip
+from io import TextIOWrapper
 from pathlib import Path
 from time import perf_counter
 
@@ -14,6 +16,7 @@ try:
 except ImportError:
     from ._numerics import rankdata, uniform_filter1d
 
+from ._cache import ArrayCache, cache_dirs, file_stamp
 from .fast_kmer import canonical_kmers, lag_histogram, tfidf_matrix
 from .io_utils import (_fasta_index, _indexed_source, load_sequences, open_text, portrait_keys,
                        portrait_window, read_bed, write_tsv)
@@ -45,6 +48,45 @@ _COARSE_FLANK_BP = 5_000_000
 _NATIVE_TE_FLANK_BP = 8_000_000
 _TOP_CANDIDATES = 3
 _RAW_SEQUENCE_BUDGET = 2_400_000_000
+_SCAN_CACHE = ArrayCache(24 * 1024**2)
+_CANDIDATE_CACHE = ArrayCache(16 * 1024**2)
+
+
+class _NeedsGzip(Exception):
+    """A cache miss requires streaming the compressed input."""
+
+
+class _SourceSequence:
+    """Fetch only the last requested interval, in input-relative coordinates."""
+
+    def __init__(self, source, directories, sequence=None):
+        self.source = source
+        self.directories = directories
+        self.key = (*file_stamp(source.path), source.record, int(source.start0), int(source.end0))
+        self.offset = 0
+        self.data = sequence
+
+    def __len__(self):
+        return self.source.end0 - self.source.start0
+
+    def __getitem__(self, region):
+        start, end, _ = region.indices(len(self))
+        if self.data is None or start < self.offset or end > self.offset + len(self.data):
+            src = self.source
+            if src.path.suffix == ".gz":
+                raise _NeedsGzip
+            request = replace(src, start0=src.start0 + start, end0=src.start0 + end)
+            self.offset = start
+            self.data = next(load_sequences([request]))[1]
+        return self.data[start - self.offset:end - self.offset]
+
+
+def _scan_arrays(sequence, stage, width, min_period, max_period, fields, compute):
+    if not isinstance(sequence, _SourceSequence):
+        return compute(sequence)
+    key = (sequence.key, len(sequence), width, min_period, max_period)
+    data = _SCAN_CACHE.get(sequence.directories, stage, key, lambda: dict(zip(fields, compute(sequence[:]))))
+    return tuple(data[k] for k in fields)
 
 
 def _redundancy(sequence):
@@ -564,17 +606,22 @@ def _native_compact_satellite(sequence, starts, ends, confirmed, guard, min_peri
     near[1:] |= confirmed[:-1]
     near[:-1] |= confirmed[1:]
     sampled = near[np.searchsorted(starts, fine_starts + (fine_ends - fine_starts) // 2, side="right") - 1]
-    sampled &= (fine_starts >= guard) & (fine_ends <= length - guard)
+    # Scan once across both zones. Apply the requested guard only when ranking.
+    sat_guard = min(500_000, length // 50)
+    sampled &= (fine_starts >= sat_guard) & (fine_ends <= length - sat_guard)
     scores = np.zeros(len(fine_starts))
-    raw, valid, filtered, supported, _ = _locator_redundancy(
-        sequence, fine_starts[sampled], fine_ends[sampled], np.ones(sampled.sum(), dtype=bool),
-        min_period, max_period,
+    raw, valid, filtered, supported, _ = _scan_arrays(
+        sequence, "compact", width, min_period, max_period,
+        ("red", "valid", "filtered", "confirmed", "short"),
+        lambda seq: _locator_redundancy(seq, fine_starts[sampled], fine_ends[sampled],
+                                       np.ones(sampled.sum(), dtype=bool), min_period, max_period),
     )
     scores[sampled] = filtered
     redundancy = np.full(len(fine_starts), np.nan)
     redundancy[sampled] = raw
     eligible = sampled.copy()
     eligible[sampled] = valid >= 0.50
+    eligible &= (fine_starts >= guard) & (fine_ends <= length - guard)
     confirmed = np.zeros_like(eligible)
     confirmed[sampled] = supported
     # Physical support prevents single, highly repetitive tiles from redirecting
@@ -596,7 +643,8 @@ def _native_compact_satellite(sequence, starts, ends, confirmed, guard, min_peri
     return fine_starts, fine_ends, width, redundancy, scores, eligible, confirmed, peak_mask
 
 
-def _ranked_coarse_candidates(starts, ends, score, eligible, peak_mask, alternative_mask, limit, top):
+def _ranked_coarse_candidates(starts, ends, score, eligible, peak_mask, alternative_mask, limit, top,
+                              *, mixed_tiles=None):
     """Preserve the primary call and suppress its threshold run before finding another peak."""
     background = float(np.median(score[eligible]))
     remaining = eligible.copy()
@@ -607,7 +655,11 @@ def _ranked_coarse_candidates(starts, ends, score, eligible, peak_mask, alternat
             break
         peak = int(np.argmax(np.where(possible, score, -np.inf)))
         cutoff = background + 0.35 * (score[peak] - background)
-        inside = remaining & (score >= cutoff)
+        # A masked probe can interrupt a continuous TE domain. Only span a
+        # mixed tile where the smoothed score from unmasked neighbors stays
+        # above threshold. Neither peaks nor interval endpoints can land there.
+        support = remaining if mixed_tiles is None else remaining | mixed_tiles
+        inside = support & (score >= cutoff)
         lo, hi = peak, peak + 1
         while lo > 0 and inside[lo - 1]:
             lo -= 1
@@ -615,6 +667,10 @@ def _ranked_coarse_candidates(starts, ends, score, eligible, peak_mask, alternat
             hi += 1
         remaining[lo:hi] = False
         lo, hi = max(lo, peak - limit // 2), min(hi, peak + limit // 2 + 1)
+        while not eligible[lo]:
+            lo += 1
+        while not eligible[hi - 1]:
+            hi -= 1
         candidates.append((int(starts[lo]), int(ends[hi - 1]), int((starts[peak] + ends[peak]) // 2),
                            float(score[peak])))
     return candidates
@@ -633,10 +689,38 @@ def _te_profile(sequence, starts, ends, width, eligible):
 
 
 def _strong_te_peak(score, eligible):
-    # Only a positive outlier in local-minus-distant similarity warrants
-    # a diagnostic. This never changes the primary locator or refinement.
+    # Require a positive outlier in local-minus-distant similarity.
     q1, q3 = np.quantile(score[eligible], [0.25, 0.75])
     return score > max(0.05, q3 + 1.5 * (q3 - q1))
+
+
+def _native_satellite_peak(sequence, starts, ends, width, red, filtered, eligible, confirmed,
+                           guards, min_period, max_period):
+    """Find the best supported plateau in the first qualifying search zone."""
+    length = len(sequence)
+    # On whole chromosomes an arm island must occupy at least 0.5% of the record.
+    support_bp = max(min(_AUTO_PLATEAU_BP, length // 10), length // 200)
+    span = (support_bp + width - 1) // width
+    means = sliding_window_view(filtered, span).mean(axis=1)
+    supported = sliding_window_view(confirmed, span).any(axis=1)
+    baseline = float(np.quantile(red[eligible], 0.20))
+    # The finer search is only needed for arrays smaller than two coarse tiles.
+    compact = length // 200 < 2 * width and np.quantile(red[eligible], 0.70) <= _COMPACT_MAX_BASELINE
+    for guard in guards:
+        zone = eligible & (starts >= guard) & (ends <= length - guard)
+        contiguous = supported & sliding_window_view(zone, span).all(axis=1)
+        if contiguous.any():
+            first = int(np.argmax(np.where(contiguous, means, -np.inf)))
+            peak = means[first]
+            if _auto_mode(peak, baseline, peak - baseline) == "satellite":
+                peak_mask = np.zeros_like(eligible)
+                peak_mask[first:first + span] = True
+                return guard, (starts, ends, width, red, filtered, eligible, confirmed, peak_mask)
+        if compact:
+            fine = _native_compact_satellite(sequence, starts, ends, confirmed, guard, min_period, max_period)
+            if fine is not None:
+                return guard, fine
+    return None, None
 
 
 def _native_locator(sequence, refine_mode, top_candidates, min_period, max_period):
@@ -646,81 +730,89 @@ def _native_locator(sequence, refine_mode, top_candidates, min_period, max_perio
     ends = np.minimum(starts + width, length)
     sat_guard = min(500_000, length // 50)
     sat_eligible = (starts >= sat_guard) & (ends <= length - sat_guard)
-    red, valid, filtered, confirmed, short_dominated = _locator_redundancy(
-        sequence, starts, ends, sat_eligible & (refine_mode != "te"), min_period, max_period,
+    red, valid, filtered, confirmed, short_dominated = _scan_arrays(
+        sequence, "coarse", width, min_period, max_period,
+        ("red", "valid", "filtered", "confirmed", "short"),
+        lambda seq: _locator_redundancy(seq, starts, ends, sat_eligible, min_period, max_period),
     )
-    sat_eligible &= valid >= 0.50
-    confirmed &= sat_eligible
-    interior = red[sat_eligible]
-    # A short satellite island can occur on a TE-rich chromosome arm. On
-    # whole inputs the plateau must also occupy at least 0.5% of the record.
-    support_bp = max(min(_AUTO_PLATEAU_BP, length // 10), length // 200)
-    plateau_width = max(1, (support_bp + width - 1) // width)
-    guard = min(5_000_000, length // 40)
-    te_eligible = (starts >= guard) & (ends <= length - guard) & (valid >= 0.50) & ~short_dominated
-    coarse = starts, ends, width, te_eligible & ~confirmed
-    use_sat = False
-    sat_peak_eligible = sat_eligible
-    if confirmed.any() and len(interior) >= plateau_width:
-        means = sliding_window_view(filtered, plateau_width).mean(axis=1)
-        contiguous = sliding_window_view(sat_eligible, plateau_width).all(axis=1)
-        contiguous &= sliding_window_view(confirmed, plateau_width).any(axis=1)
-        start = int(np.argmax(np.where(contiguous, means, -np.inf)))
-        peak = float(means[start]) if contiguous[start] else 0.0
-        baseline = float(np.quantile(interior, 0.20))
-        use_sat = _auto_mode(peak, baseline, peak - baseline) == "satellite"
-        if use_sat:
-            sat_peak_eligible = np.zeros_like(sat_eligible)
-            sat_peak_eligible[start:start + plateau_width] = True
-    # A fine-grid search recovers arrays smaller than two coarse tiles. Long
-    # arrays are already resolved by the coarse scan, so keep its plateau rule.
-    if (not use_sat and length // 200 < 2 * width and confirmed.any()
-            and np.quantile(interior, 0.70) <= _COMPACT_MAX_BASELINE):
-        compact = _native_compact_satellite(sequence, starts, ends, confirmed, sat_guard, min_period, max_period)
-        if compact is not None:
-            starts, ends, width, red, filtered, sat_eligible, confirmed, sat_peak_eligible = compact
-            use_sat = True
-    local = distant = None
-    if refine_mode == "satellite" or (refine_mode == "auto" and use_sat):
-        mode, score, eligible = "satellite", filtered, sat_eligible
-    else:
-        mode, eligible = "te", te_eligible
-        score, local, distant = _te_profile(sequence, starts, ends, width, eligible)
-    # Very short explicit native inputs may not fit integer coarse end guards.
-    if not eligible.any():
-        eligible = valid >= 0.50
-    if not eligible.any():
+    valid = valid >= 0.50
+    if not valid.any():
         # Leave the full interval to refinement for an explicit no-signal QC call.
-        return [], width, mode, None, None
+        return [], width, "satellite" if refine_mode == "satellite" else "te", None, None
+    sat_eligible &= valid
+    confirmed &= sat_eligible
+    subtel_guard = max(sat_guard, min(60_000_000, int(0.08 * length)))
+    satellite = None
+    distal = False
+    if refine_mode != "te" and confirmed.any():
+        guards = (subtel_guard, sat_guard) if refine_mode == "auto" else (sat_guard,)
+        zone, satellite = _native_satellite_peak(
+            sequence, starts, ends, width, red, filtered, sat_eligible, confirmed, guards, min_period, max_period,
+        )
+        distal = refine_mode == "auto" and zone == sat_guard
+    if refine_mode == "satellite" and satellite is None:
+        # Explicit satellite mode also ranks arrays below the automatic support threshold.
+        eligible = sat_eligible if sat_eligible.any() else valid
+        satellite = starts, ends, width, red, filtered, eligible, confirmed, eligible
 
-    peak_mask = sat_peak_eligible if mode == "satellite" and use_sat else eligible
-    if mode == "satellite" and confirmed.any():
-        peak_mask = peak_mask & confirmed
-    alternatives = confirmed if mode == "satellite" else eligible
-    limit = max(1, min(30_000_000, length // 5) // width)
-    candidates = _ranked_coarse_candidates(starts, ends, score, eligible, peak_mask, alternatives, limit, top_candidates)
-    profile = dict(starts=starts, ends=ends, score=score, redundancy=red, local_similarity=local,
-                   distant_similarity=distant, eligible=eligible)
+    # Keep TE similarity on the original grid, even for a fine-grid satellite.
+    # Exclude tandem tiles from both the neighborhood and the candidate peaks.
+    guard = min(20_000_000, length // 40)
+    te_eligible = (starts >= guard) & (ends <= length - guard) & valid & ~short_dominated
+    te_mask = te_eligible & ~confirmed
+    if not te_mask.any():
+        te_mask = te_eligible if te_eligible.any() else valid
+    # A single positive 20 kb probe masks the whole tile for scoring. Its
+    # median redundancy distinguishes mixed tiles from high-redundancy arrays.
+    mixed = te_eligible & ~te_mask & (red < _COMPACT_MIN_MEAN)
+    peaks = np.zeros_like(te_mask)
+    if refine_mode != "satellite" and te_mask.any():
+        te, local, distant = _scan_arrays(
+            sequence, "te", width, min_period, max_period, ("score", "local", "distant"),
+            lambda seq: _te_profile(seq, starts, ends, width, te_mask),
+        )
+        if refine_mode == "auto" and confirmed.any() and (te_mask & ~confirmed).any():
+            peaks = te_mask & _strong_te_peak(te, te_mask)
+
+    limit_bp = min(30_000_000, length // 5)
+    limit = max(1, limit_bp // width)
+    # Only a strong interior TE peak can displace a distal satellite.
+    distal_peaks = peaks & (starts >= subtel_guard) & (ends <= length - subtel_guard)
+    prefer_te = satellite is None or (distal and distal_peaks.any())
     alternate = None
-    if refine_mode == "auto" and mode == "satellite":
-        # On the original coarse grid, mask confirmed tandem tracts so that
-        # a second satellite island cannot masquerade as TE specificity.
-        a, b, step, mask = coarse
-        if mask.any():
-            te, _, _ = _te_profile(sequence, a, b, step, mask)
-            peaks = mask & _strong_te_peak(te, mask)
-            alt_limit = max(1, min(30_000_000, length // 5) // step)
-            other = _ranked_coarse_candidates(a, b, te, mask, peaks, peaks, alt_limit, 1)
-            if other:
+    if satellite is not None:
+        a, b, step, raw, score, eligible, supported, peak_mask = satellite
+        if supported.any():
+            peak_mask = peak_mask & supported
+        sat_candidates = _ranked_coarse_candidates(
+            a, b, score, eligible, peak_mask, supported, max(1, limit_bp // step), top_candidates,
+        )
+        if prefer_te:
+            alternate = ("satellite", sat_candidates[0])
+        else:
+            mode, candidates, width = "satellite", sat_candidates, step
+            profile = dict(starts=a, ends=b, score=score, redundancy=raw, local_similarity=None,
+                           distant_similarity=None, eligible=eligible)
+            if peaks.any():
+                other = _ranked_coarse_candidates(starts, ends, te, te_mask, peaks, peaks, limit, 1,
+                                                  mixed_tiles=mixed)
                 alternate = ("te", other[0])
-    elif refine_mode == "auto" and confirmed.any() and np.any(eligible & _strong_te_peak(score, eligible)):
-        # An arm array may be too short to select the SAT branch on a long
-        # chromosome. Report its confirmed peak without relaxing that rule.
-        background = np.quantile(interior, 0.20)
-        peaks = confirmed & (filtered >= _AUTO_MIN_PEAK) & (filtered - background >= _AUTO_MIN_CONTRAST)
-        other = _ranked_coarse_candidates(starts, ends, filtered, sat_eligible, peaks, peaks, limit, 1)
-        if other:
-            alternate = ("satellite", other[0])
+
+    if prefer_te:
+        mode = "te"
+        candidates = _ranked_coarse_candidates(
+            starts, ends, te, te_mask, distal_peaks if distal else te_mask, te_mask, limit, top_candidates,
+            mixed_tiles=mixed,
+        )
+        profile = dict(starts=starts, ends=ends, score=te, redundancy=red, local_similarity=local,
+                       distant_similarity=distant, eligible=te_mask)
+        if alternate is None and peaks.any():
+            # Report strong arm arrays too short to select the satellite branch.
+            background = np.quantile(red[sat_eligible], 0.20)
+            islands = confirmed & (filtered >= _AUTO_MIN_PEAK) & (filtered - background >= _AUTO_MIN_CONTRAST)
+            other = _ranked_coarse_candidates(starts, ends, filtered, sat_eligible, islands, islands, limit, 1)
+            if other:
+                alternate = ("satellite", other[0])
     if alternate:
         a, b = alternate[1][:2]
         if candidates[0][0] < b and a < candidates[0][1]:
@@ -779,10 +871,15 @@ def refine_sequence(sequence, *, window_bp=None, smooth_bp=1_000_000, threshold_
     located = perf_counter()
     if window_bp is None:
         window_bp = 20_000 if coarse_locator == "native" and mode == "satellite" else 50_000
-    result = _refine_candidate(sequence[left:right], window_bp=window_bp, smooth_bp=smooth_bp,
-                               threshold_frac=threshold_frac, method=method, refine_mode=mode,
-                               fine_window_bp=fine_window_bp, min_core_bp=min_core_bp,
-                               telomere_guard_bp=telomere_guard_bp, min_period=min_period, max_period=max_period)
+    options = dict(window_bp=window_bp, smooth_bp=smooth_bp, threshold_frac=threshold_frac, method=method,
+                   refine_mode=mode, fine_window_bp=fine_window_bp, min_core_bp=min_core_bp,
+                   telomere_guard_bp=telomere_guard_bp, min_period=min_period, max_period=max_period)
+    if isinstance(sequence, _SourceSequence):
+        key = (sequence.key, left, right, options)
+        result = _CANDIDATE_CACHE.get(sequence.directories, "candidate", key,
+                                      lambda: _refine_candidate(sequence[left:right], **options))
+    else:
+        result = _refine_candidate(sequence[left:right], **options)
     if left:
         for field in ("start0", "end0", "peak_start0", "starts", "ends", "coarse_start0", "coarse_end0"):
             result[field] += left
@@ -827,9 +924,12 @@ def _coarse_intervals(sources, path):
     return intervals
 
 
-def _refined_records(sources, threads, settings, intervals, sequence_cache, portraits, progress_callback=None):
+def _refined_records(sources, threads, settings, intervals, sequence_cache, portraits, progress_callback=None,
+                     directories=()):
     def refine(pair):
         source, sequence = pair
+        if isinstance(sequence, dict):
+            return source, sequence
         interval = intervals.get(source.key)
         relative = tuple(u - source.start0 for u in interval) if interval is not None else None
         result = refine_sequence(sequence, coarse_interval=relative, **settings)
@@ -840,6 +940,37 @@ def _refined_records(sources, threads, settings, intervals, sequence_cache, port
                 a, b = portrait_window(0, len(sequence), a, b)
             sequence_cache[key] = source.start0 + a, sequence[a:b]
         return source, result
+
+    def file_records():
+        groups = {}
+        for source in sources:
+            groups.setdefault(source.path, []).append(source)
+        for path, group in groups.items():
+            if path.suffix != ".gz":
+                for src in group:
+                    yield src, _SourceSequence(src, directories)
+                continue
+            # Inspect only cache metadata/results before starting a single
+            # forward decompression pass over all records that need bases.
+            hits = {}
+            if sequence_cache is None:
+                for src in group:
+                    if src.record and src.end0 is not None:
+                        try:
+                            hits[src] = refine((src, _SourceSequence(src, directories)))[1]
+                        except _NeedsGzip:
+                            pass
+            if len(hits) == len(group):
+                yield from hits.items()
+                continue
+            stream = load_sequences([src for src in group if src not in hits])
+            for src in group:
+                if src in hits:
+                    yield src, hits.pop(src)
+                else:
+                    resolved, data = next(stream)
+                    yield resolved, _SourceSequence(resolved, directories, data)
+                    del data
 
     total = len(sources)
     if threads > 1:
@@ -855,7 +986,7 @@ def _refined_records(sources, threads, settings, intervals, sequence_cache, port
             largest = max(largest, src.end0 - src.start0)
         threads = max(1, min(threads, _RAW_SEQUENCE_BUDGET // largest))
 
-    records = load_sequences(sources)
+    records = file_records() if directories else load_sequences(sources)
     if threads == 1:
         for done, result in enumerate(map(refine, records), 1):
             if progress_callback:
@@ -882,22 +1013,36 @@ def _refined_records(sources, threads, settings, intervals, sequence_cache, port
                 written += 1
 
 
+def _profile_writer(path):
+    # Stable gzip headers let cold and cached profiles compare byte for byte.
+    return TextIOWrapper(gzip.GzipFile(path, "wb", compresslevel=1, mtime=0), encoding="utf-8", newline="")
+
+
 def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, threshold_frac=0.5,
                    method="changepoint", refine_mode="auto", fine_window_bp=None, min_core_bp=None,
                    telomere_guard_bp=_TELOMERE_GUARD_BP, threads=1, coarse_locator="auto",
                    coarse_trigger_bp=_COARSE_TRIGGER_BP, coarse_flank_bp=None, coarse_bed=None,
                    top_candidates=_TOP_CANDIDATES, min_period=80, max_period=2000,
-                   sequence_cache=None, portrait_loci=None, progress_callback=None):
+                   sequence_cache=None, portrait_loci=None, progress_callback=None,
+                   cache_dir=None, shared_cache_dir=None):
     if threads < 1:
         raise ValueError("Refinement requires at least 1 worker")
     worker_threads = min(threads, 8)
     if (coarse_locator == "bed" and not coarse_bed) or (coarse_bed and coarse_locator not in {"auto", "bed"}):
         raise ValueError("Supply --coarse-bed with the auto or bed locator")
     sources = list(sources)
+    outdir = Path(outdir)
+    cache_dir = Path(cache_dir) if cache_dir is not None else outdir / ".centatom_cache"
+    directories = cache_dirs(cache_dir, shared_cache_dir)
+    indexes = {}
+    for i, source in enumerate(sources):
+        if source.path.suffix != ".gz":
+            if source.path not in indexes:
+                indexes[source.path] = _fasta_index(source.path, cache_dir, shared_cache_dir)
+            sources[i] = _indexed_source(source, indexes[source.path])
     intervals = _coarse_intervals(sources, coarse_bed) if coarse_bed else {}
     if sequence_cache is not None and portrait_loci is None:
         portrait_loci = set(portrait_keys((s.sample, s.chrom) for s in sources))
-    outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     rows, refined = [], []
     fields = ["sample", "chrom", "fasta_path", "record", "start0", "end0", "refined_start0",
@@ -915,8 +1060,8 @@ def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, thre
     locator_metrics = ("score", "redundancy", "local_similarity", "distant_similarity", "eligible")
     with (open_text(outdir / "refined_centromeres.bed", "wt") as bed,
           open_text(outdir / "coarse_candidates.bed", "wt") as candidates,
-          open_text(outdir / "window_profiles.tsv.gz", "wt") as profiles,
-          open_text(outdir / "coarse_window_profiles.tsv.gz", "wt") as coarse_profiles):
+          _profile_writer(outdir / "window_profiles.tsv.gz") as profiles,
+          _profile_writer(outdir / "coarse_window_profiles.tsv.gz") as coarse_profiles):
         profiles.write("\t".join(["sample", "chrom", "start0", "end0", *profile_metrics]) + "\n")
         coarse_profiles.write("\t".join(["sample", "chrom", "start0", "end0", *locator_metrics]) + "\n")
         settings = dict(window_bp=window_bp, smooth_bp=smooth_bp, threshold_frac=threshold_frac,
@@ -925,7 +1070,7 @@ def refine_sources(sources, outdir, *, window_bp=None, smooth_bp=1_000_000, thre
                         coarse_trigger_bp=coarse_trigger_bp, coarse_flank_bp=coarse_flank_bp,
                         top_candidates=top_candidates, min_period=min_period, max_period=max_period)
         for source, result in _refined_records(sources, worker_threads, settings, intervals, sequence_cache,
-                                               portrait_loci, progress_callback):
+                                               portrait_loci, progress_callback, directories):
             offset = source.start0
             start, end = (offset + result[key] for key in ("start0", "end0"))
             refined.append(replace(source, start0=start, end0=end, qc_status=result["qc_status"]))

@@ -20,7 +20,7 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
 
 > [!TIP]
 > ### 📦 Direct ZIP Downloads (No `git` or Environment Setup Needed!)
-> * **🪟 Windows 10/11 Zero-Install Desktop & CMD Bundle (`CentAtom-v1.2.1-Windows-x64-Portable.zip`)**: [**👉 Download Latest Windows Portable `.ZIP` from GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest)
+> * **🪟 Windows 10/11 Zero-Install Desktop & CMD Bundle (`CentAtom-v1.2.2-Windows-x64-Portable.zip`)**: [**👉 Download Latest Windows Portable `.ZIP` from GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest)
 >   * **Point-and-Click GUI (Zero Console Box)**: Unzip and double-click **`CentAtom.exe`**. Pre-bundles official static `minimap2.exe` (v2.31) and C k-mer acceleration—no Python, Conda, WSL, or `PATH` setup required.
 >   * **Windows `CMD` / PowerShell CLI**: Includes **`centatom-cli.exe`** in the same folder for running all CLI subcommands in Windows `CMD` (`centatom-cli.exe run --fasta ...`).
 > * **📁 Source Code `.ZIP` Archive (Linux / macOS / Windows Python)**: [**👉 Download Source Code `.ZIP`**](https://github.com/CongyangY/CentAtom/archive/refs/heads/main.zip) *(or clone via `git clone` / install via `conda` & `pip` below).*
@@ -47,7 +47,7 @@ Operating with `minimap2` as its sole external aligner—without requiring gene 
 
 ### Method 1: Windows Zero-Install Portable `.ZIP` (Double-Click GUI + `CMD` CLI)
 
-1. Download **`CentAtom-v1.2.1-Windows-x64-Portable.zip`** from [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest).
+1. Download **`CentAtom-v1.2.2-Windows-x64-Portable.zip`** from [**GitHub Releases**](https://github.com/CongyangY/CentAtom/releases/latest).
 2. Extract the entire archive to any local folder (e.g. `D:\CentAtom` — ultra-lightweight ~35 MB unzipped).
 3. **To use the Graphical Interface**: Double-click **`CentAtom.exe`** (an instant progress-bar splash screen appears while the single-file engine initializes, with zero black console window).
 4. **To use in Windows `CMD` or PowerShell**: Open `cmd.exe` in that folder and run `centatom-cli.exe --help` (bundled `bin\minimap2.exe` is detected automatically).
@@ -143,6 +143,9 @@ Launch the visual studio by double-clicking `CentAtom.exe` (Windows Portable) or
   ```
 
 - `--coarse-locator auto` (default) triggers two-stage whole-chromosome scanning automatically on sequences > 70 Mb; `--coarse-locator native` forces whole-chromosome scanning at any sequence length; `--coarse-locator none` refines pre-cropped windows directly.
+- Choose **Advanced Options → Localization Mode** in Desktop Studio or set `--refine-mode` in `refine` or `run`. The native `auto` scan prioritizes interior satellite arrays. If qualifying arrays occur only near the tips (8% of chromosome length at each end, capped at 60 Mb), a satellite still wins unless the interior has a strong TE peak. Inspect `branch_conflict` and `alt_branch` in `refine_summary.tsv`.
+- For wheat and other retrotransposon-centromere genomes with large internal rDNA or satellite bands, use `--refine-mode te` to exclude confirmed tandem arrays from native TE peak selection. Use `--refine-mode satellite` to search for satellites near either end as well as in the interior.
+- Switching modes reuses matching scans and refinements in `.centatom_cache/`. Use the same output directory to reuse compatible libraries and atom mappings too. See `cache_reuse` in `run_manifest.json` for those two steps. Comparisons and plots are regenerated on each run.
 - Outputs in `--outdir`:
   - `refined_centromeres.bed`: Final refined core coordinates (`0`-based, half-open).
   - `coarse_candidates.bed`: Up to `--top-candidates` ranked non-overlapping chromosome-wide candidates (rank 1 is refined automatically; secondary peaks are retained for inspection).
